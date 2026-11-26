@@ -11,7 +11,7 @@ export type MessageRole = 'you' | 'host' | 'agent' | 'system'
 export type AvatarTone = 'you' | 'host' | 'expert' | 'sub'
 export type EventType = 'assign' | 'step' | 'report' | 'approval' | 'acceptance' | 'chat'
 export type ScopeType = 'global' | 'project' | 'task'
-export type ProjectPane = 'changes' | 'files' | 'worktree'
+export type ProjectPane = 'overview' | 'changes' | 'files' | 'worktree'
 export type ChangeType = 'modify' | 'add' | 'delete'
 export type LineChange = 'equal' | 'add' | 'delete'
 export type VoicePhase = 'listening' | 'sending'
@@ -270,6 +270,8 @@ export type Preferences = {
   defaultProvider: string
   inputDevice: 'system' | 'handheld'
   voiceInput: 'push' | 'continuous'
+  remoteReconnect?: boolean
+  settingsOpenSections?: string[]
   defaultBranch: string
   newDiscussionKey: 'shift-cmd-n' | 'alt-cmd-n'
   voiceKey: 'space' | 'alt-space'

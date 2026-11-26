@@ -961,12 +961,12 @@ export const SCAN_CATALOG: ScanItem[] = [
 ]
 
 export const PROVIDERS = [
-  'Anthropic',
-  'OpenAI',
-  'Google',
   'LobeHub',
+  'Anthropic',
+  'Google',
   'GLM Coding Plan',
   'Kimi Code',
+  'OpenAI',
   'ChatGPT',
   'DeepSeek',
   'Xinference',
@@ -977,19 +977,19 @@ export const PROVIDERS = [
 ] as const
 
 export const PROVIDER_MODELS: Record<string, string[]> = {
-  Anthropic: ['Claude Sonnet', 'Claude Opus', 'Claude Haiku'],
-  OpenAI: ['GPT-4.1', 'GPT-4.1 Mini', 'o3'],
-  Google: ['Gemini 2.5 Pro', 'Gemini 2.5 Flash'],
-  LobeHub: ['默认路由'],
-  'GLM Coding Plan': ['GLM-4.6', 'GLM-4.5'],
-  'Kimi Code': ['Kimi K2'],
-  ChatGPT: ['GPT-5', 'GPT-4.1'],
-  DeepSeek: ['DeepSeek V3', 'DeepSeek R1'],
-  Xinference: ['本地模型'],
-  Moonshot: ['Kimi'],
-  Bedrock: ['Claude Sonnet', 'Llama 3.1'],
-  'Aliyun Bailian Coding Plan': ['Qwen3 Coder'],
-  'Vertex AI': ['Gemini 2.5 Pro'],
+  LobeHub: ['gpt-4.1-mini', 'claude-sonnet-4-5'],
+  Anthropic: ['claude-opus-4-5', 'claude-sonnet-4-5'],
+  Google: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+  'GLM Coding Plan': ['glm-4.5', 'glm-4.5-air'],
+  'Kimi Code': ['kimi-for-coding', 'kimi-k2'],
+  OpenAI: ['gpt-4.1', 'gpt-4.1-mini'],
+  ChatGPT: ['gpt-4o', 'gpt-4o-mini'],
+  DeepSeek: ['deepseek-chat', 'deepseek-reasoner'],
+  Xinference: ['qwen2.5-instruct', 'llama-3.1-instruct'],
+  Moonshot: ['kimi-k2-0905-preview', 'moonshot-v1-8k'],
+  Bedrock: ['anthropic.claude-3-5-sonnet-20241022-v2:0', 'amazon.nova-pro-v1:0'],
+  'Aliyun Bailian Coding Plan': ['qwen3-coder-plus', 'qwen-plus'],
+  'Vertex AI': ['gemini-2.5-pro', 'gemini-2.5-flash'],
 }
 
 
@@ -1038,8 +1038,9 @@ export const INITIAL_MCP_SERVERS: McpServer[] = [
 
 export const INITIAL_PREFS: Preferences = {
   defaultProvider: 'Anthropic',
-  inputDevice: 'handheld',
+  inputDevice: 'system',
   voiceInput: 'push',
+  remoteReconnect: true,
   defaultBranch: 'main',
   newDiscussionKey: 'shift-cmd-n',
   voiceKey: 'space',

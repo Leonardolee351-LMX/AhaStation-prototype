@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { PROVIDER_MODELS, PROVIDERS, SAMPLE_FOLDER, SAMPLE_REPO } from '../data'
+import { PROVIDER_MODELS, PROVIDERS, SKILL_CATALOG } from '../data'
 import { IconClone, IconFolder, IconSpark } from '../icons'
-import { formatRange, formatWait, uid, validateHostAddress } from '../lib'
+import { formatRange, uid, validateHostAddress } from '../lib'
 import {
-  SCAN_CATALOG,
   buildProject,
   makeCustomAgent,
   useWorkspace,
@@ -12,7 +11,6 @@ import {
 } from '../store'
 import type { EntryMode, ProjectSource } from '../types'
 import { TASK_STATUS_LABEL } from '../types'
-import { ApprovalChoices, hasApprovalChoices } from '../components/ApprovalChoices'
 import { LocalScanView } from '../components/LocalScanView'
 import { Button, Dialog, Field, TextArea, TextInput } from '../ui'
 
@@ -21,7 +19,7 @@ const EMPTY_FIELDS: NewProjectFields = {
   path: '',
   repository: '',
   name: '',
-  location: '~/Projects',
+  location: '',
   entry: 'discussion',
 }
 
@@ -31,13 +29,13 @@ export function WorkspaceDialogs() {
   if (!dialog) return null
   if (dialog.type === 'new-project') return <NewProjectDialog />
   if (dialog.type === 'project-picker') return <ProjectPickerDialog topic={dialog.topic} />
-  if (dialog.type === 'approval') return <ApprovalDialog approvalId={dialog.approvalId} />
-  if (dialog.type === 'scheme') return <SchemeDialog approvalId={dialog.approvalId} />
+  if (dialog.type === 'approval' || dialog.type === 'scheme') {
+    return <ApprovalDialog key={dialog.approvalId} approvalId={dialog.approvalId} chooseScheme={dialog.type === 'scheme'} />
+  }
   if (dialog.type === 'proposal') return <ProposalDialog proposalId={dialog.proposalId} />
   if (dialog.type === 'history') return <HistoryDialog recordId={dialog.recordId} />
   if (dialog.type === 'new-agent') return <NewAgentDialog />
   if (dialog.type === 'edit-agent') return <EditAgentDialog agentId={dialog.agentId} />
-  if (dialog.type === 'external-agent') return <ExternalAgentDialog />
   if (dialog.type === 'remote-host') return <RemoteHostDialog />
   if (dialog.type === 'confirm-delete-agent') return <DeleteAgentDialog agentId={dialog.agentId} />
   if (dialog.type === 'local-scan') return <LocalScanView variant="dialog" mode={dialog.mode ?? 'scan'} />
@@ -51,15 +49,23 @@ function NewProjectDialog() {
   const topic = dialog?.type === 'new-project' ? dialog.topic : undefined
   const fromPicker = dialog?.type === 'new-project' ? dialog.fromPicker : false
   const [step, setStep] = useState<'source' | 'params'>('source')
-  const [fields, setFields] = useState<NewProjectFields>({ ...EMPTY_FIELDS, entry: lock ? 'discussion' : 'discussion' })
+  const [fields, setFields] = useState<NewProjectFields>(EMPTY_FIELDS)
   const [error, setError] = useState<{ field: string; message: string } | null>(null)
   const pathRef = useRef<HTMLInputElement>(null)
   const repoRef = useRef<HTMLInputElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
+  const locationRef = useRef<HTMLInputElement>(null)
+  const sourceRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    const active = fields.source === 'local' ? pathRef : fields.source === 'clone' ? repoRef : nameRef
+    const initialFocus = step === 'source' ? sourceRef.current : active.current
+    initialFocus?.focus()
+  }, [fields.source, step])
 
   useEffect(() => {
     if (!error) return
-    const map: Record<string, HTMLInputElement | null> = { path: pathRef.current, repository: repoRef.current, name: nameRef.current, location: nameRef.current }
+    const map: Record<string, HTMLInputElement | null> = { path: pathRef.current, repository: repoRef.current, name: nameRef.current, location: locationRef.current }
     map[error.field]?.focus()
   }, [error])
 
@@ -90,90 +96,61 @@ function NewProjectDialog() {
     { id: 'blank', title: '新建空项目', text: '只需要一个名称，即可创建一个空目录。', icon: IconSpark },
   ]
 
+  const source = sources.find((item) => item.id === fields.source) ?? sources[0]
+  const entry = <fieldset className="aha-fieldset">
+    <legend className="aha-fieldset-legend">进入方式</legend>
+    {lock ? <p>开启讨论</p> : <>
+      <label className="aha-radio">
+        <input type="radio" name="entry" checked={fields.entry === 'discussion'} onChange={() => patch({ entry: 'discussion' })} />
+        开启讨论
+      </label>
+      <label className="aha-radio">
+        <input type="radio" name="entry" checked={fields.entry === 'cli'} onChange={() => patch({ entry: 'cli' })} />
+        只开 CLI 工作区
+      </label>
+    </>}
+  </fieldset>
+
   return (
     <Dialog open title="新建项目室" onClose={close} width="lg">
       {step === 'source' ? (
-        <div className="aha-source-grid">
-          {sources.map((source) => (
-            <button
-              key={source.id}
-              type="button"
-              className={`aha-choice${fields.source === source.id ? ' is-selected' : ''}`}
-              onClick={() => {
-                patch({ source: source.id })
-                setStep('params')
-              }}
-            >
-              <source.icon size={20} />
-              <strong>{source.title}</strong>
-              <span>{source.text}</span>
+        <div className="aha-form">
+          {sources.map((choice) => (
+            <button key={choice.id} ref={fields.source === choice.id ? sourceRef : undefined} type="button"
+              className="aha-choice aha-project-source"
+              onClick={() => { patch({ source: choice.id }); setStep('params') }}>
+              <choice.icon size={20} />
+              <span className="aha-choice-body"><strong>{choice.title}</strong><em>{choice.text}</em></span>
             </button>
           ))}
+          {entry}
+          {fromPicker ? <Button onClick={close}>返回选择项目</Button> : <p className="aha-muted">模拟项目操作</p>}
         </div>
       ) : (
-        <form
-          className="aha-form"
-          onSubmit={(event) => {
-            event.preventDefault()
-            submit()
-          }}
-        >
-          {fields.source === 'local' ? (
-            <Field label="文件夹路径" error={error?.field === 'path' ? error.message : undefined}>
-              <div className="aha-input-row">
-                <TextInput
-                  ref={pathRef}
-                  value={fields.path}
-                  maxLength={240}
-                  placeholder="~/Projects/example 或 E:/Work/example"
-                  onChange={(event) => patch({ path: event.target.value })}
-                />
-                <Button size="sm" onClick={() => patch({ path: SAMPLE_FOLDER })}>
-                  浏览
-                </Button>
-              </div>
+        <form className="aha-form" onSubmit={(event) => { event.preventDefault(); submit() }}>
+          <p className="aha-muted">{source.title}</p>
+          {fields.source === 'local' && <Field label="文件夹路径" error={error?.field === 'path' ? error.message : undefined}>
+            <TextInput ref={pathRef} value={fields.path} maxLength={240} aria-invalid={error?.field === 'path'}
+              placeholder="~/Projects/sample-project" onChange={(event) => patch({ path: event.target.value })} />
+          </Field>}
+          {fields.source === 'clone' && <Field label="仓库地址" error={error?.field === 'repository' ? error.message : undefined}>
+            <TextInput ref={repoRef} value={fields.repository} maxLength={240} aria-invalid={error?.field === 'repository'}
+              placeholder="https://github.com/owner/repo 或 owner/repo" onChange={(event) => patch({ repository: event.target.value })} />
+          </Field>}
+          {fields.source === 'blank' && <>
+            <Field label="项目名称" error={error?.field === 'name' ? error.message : undefined}>
+              <TextInput ref={nameRef} value={fields.name} maxLength={36} aria-invalid={error?.field === 'name'}
+                placeholder="例如 新的设计项目" onChange={(event) => patch({ name: event.target.value })} />
             </Field>
-          ) : null}
-          {fields.source === 'clone' ? (
-            <Field label="仓库地址" hint="支持 owner/repo、HTTP(S) 或 SSH。" error={error?.field === 'repository' ? error.message : undefined}>
-              <div className="aha-input-row">
-                <TextInput
-                  ref={repoRef}
-                  value={fields.repository}
-                  maxLength={240}
-                  placeholder="owner/repo"
-                  onChange={(event) => patch({ repository: event.target.value })}
-                />
-                <Button size="sm" onClick={() => patch({ repository: SAMPLE_REPO })}>
-                  示例
-                </Button>
-              </div>
+            <Field label="存放位置（可选）" error={error?.field === 'location' ? error.message : undefined}>
+              <TextInput ref={locationRef} value={fields.location} maxLength={200} aria-invalid={error?.field === 'location'}
+                placeholder="默认 ~/Projects" onChange={(event) => patch({ location: event.target.value })} />
             </Field>
-          ) : null}
-          {fields.source === 'blank' ? (
-            <>
-              <Field label="项目名称" error={error?.field === 'name' ? error.message : undefined}>
-                <TextInput ref={nameRef} value={fields.name} maxLength={36} onChange={(event) => patch({ name: event.target.value })} />
-              </Field>
-              <Field label="位置（选填）" error={error?.field === 'location' ? error.message : undefined}>
-                <TextInput value={fields.location} maxLength={200} onChange={(event) => patch({ location: event.target.value })} />
-              </Field>
-            </>
-          ) : null}
-          <fieldset className="aha-fieldset">
-            <legend className="aha-fieldset-legend">进入方式</legend>
-            <label className="aha-radio">
-              <input type="radio" name="entry" checked={fields.entry === 'discussion' || Boolean(lock)} disabled={lock} onChange={() => patch({ entry: 'discussion' })} />
-              开启讨论
-            </label>
-            <label className="aha-radio">
-              <input type="radio" name="entry" checked={fields.entry === 'cli' && !lock} disabled={lock} onChange={() => patch({ entry: 'cli' })} />
-              只开 CLI 工作区
-            </label>
-            {lock ? <p className="aha-muted">从讨论选择器进入时，将使用原始话题开启讨论。</p> : null}
-          </fieldset>
+          </>}
+          {entry}
+          <p className="aha-muted">模拟项目操作</p>
           <div className="aha-dialog-actions">
-            <Button onClick={() => setStep('source')}>返回</Button>
+            <Button onClick={() => { setError(null); setStep('source') }}>返回</Button>
             <Button variant="primary" type="submit">
               {fields.source === 'local' ? '打开项目' : fields.source === 'clone' ? '克隆项目' : '创建项目'}
             </Button>
@@ -187,8 +164,8 @@ function NewProjectDialog() {
 function ProjectPickerDialog({ topic }: { topic: string }) {
   const { state, dispatch, openOrStartProjectDiscussion } = useWorkspace()
   return (
-    <Dialog open title="选择讨论项目" onClose={() => dispatch({ type: 'set-dialog', dialog: null })}>
-      <p className="aha-dialog-copy">将把这句话带入讨论：{topic}</p>
+    <Dialog open title="为讨论指定项目" onClose={() => dispatch({ type: 'set-dialog', dialog: null })}>
+      <p className="aha-dialog-copy">已在所选项目中工作的助理会自动加入。</p>
       <ul className="aha-picker-list">
         {state.projects.map((project) => (
           <li key={project.id}>
@@ -217,48 +194,44 @@ function ProjectPickerDialog({ topic }: { topic: string }) {
   )
 }
 
-function ApprovalDialog({ approvalId }: { approvalId: string }) {
-  const { state, dispatch } = useWorkspace()
+function ApprovalDialog({ approvalId, chooseScheme }: { approvalId: string; chooseScheme: boolean }) {
+  const { state, dispatch, task } = useWorkspace()
+  const [selected, setSelected] = useState('')
+  const selector = useRef<HTMLSelectElement>(null)
   const approval = state.approvals.find((item) => item.id === approvalId)
-  if (!approval) return null
-  const later = () => dispatch({ type: 'set-dialog', dialog: null })
-  const choices = hasApprovalChoices(approval)
+  useEffect(() => {
+    if (chooseScheme) selector.current?.focus()
+  }, [chooseScheme])
+  if (!approval || approval.status !== 'pending') return null
+  const close = () => dispatch({ type: 'set-dialog', dialog: null })
+  const options = approval.options ?? []
+  const canConfirm = options.some((option) => option.id === selected)
   return (
-    <Dialog open title={approval.title} onClose={later} showClose={false}>
+    <Dialog open title={chooseScheme ? '选择执行方案' : approval.title} onClose={close}>
+      <strong>{chooseScheme ? approval.title : task(approval.taskId)?.name}</strong>
       <p className="aha-dialog-copy">{approval.detail}</p>
-      {approval.effect ? <p className="aha-muted">{choices ? '选定后：' : '允许后：'}{approval.effect}</p> : null}
-      {approval.impact ? <p className="aha-muted">影响：{approval.impact}</p> : null}
-      {choices ? <ApprovalChoices approval={approval} /> : null}
-      <p className="aha-muted">{formatWait(approval.requestedAt)}</p>
-      <div className="aha-dialog-actions">
-        <Button onClick={later}>稍后决策</Button>
-        {choices ? null : (
-          <>
-            <Button variant="ghost" onClick={() => dispatch({ type: 'resolve-approval', approvalId, decision: 'rejected' })}>
-              拒绝
-            </Button>
-            <Button variant="primary" onClick={() => dispatch({ type: 'resolve-approval', approvalId, decision: 'approved' })}>
-              允许
-            </Button>
-          </>
-        )}
-      </div>
-    </Dialog>
-  )
-}
-
-function SchemeDialog({ approvalId }: { approvalId: string }) {
-  const { state, dispatch } = useWorkspace()
-  const approval = state.approvals.find((item) => item.id === approvalId)
-  if (!approval) return null
-  const later = () => dispatch({ type: 'set-dialog', dialog: null })
-  return (
-    <Dialog open title={approval.title} onClose={later} showClose={false}>
-      <p className="aha-dialog-copy">{approval.detail || `请选择「${approval.title}」的方案。`}</p>
-      <ApprovalChoices approval={approval} />
-      <div className="aha-dialog-actions">
-        <Button onClick={later}>稍后决策</Button>
-      </div>
+      {chooseScheme ? (
+        <form className="aha-form" onSubmit={(event) => {
+          event.preventDefault()
+          if (canConfirm) dispatch({ type: 'resolve-approval', approvalId, decision: 'approved', optionId: selected })
+        }}>
+          <Field label="执行方案">
+            <select ref={selector} className="aha-input" aria-label="执行方案" value={selected} onChange={(event) => setSelected(event.target.value)}>
+              <option value="">请选择</option>
+              {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+            </select>
+          </Field>
+          <div className="aha-dialog-actions">
+            <Button onClick={close}>取消</Button>
+            <Button variant="primary" type="submit" disabled={!canConfirm}>允许</Button>
+          </div>
+        </form>
+      ) : <>
+        {approval.effect && <p className="aha-muted">{approval.effect}</p>}
+        {approval.blocked && approval.impact && <p className="aha-muted">{approval.impact}</p>}
+        {options.length > 0 && <p className="aha-muted">可选方案 · {options.map((option) => option.label).join('、')}</p>}
+        <div className="aha-dialog-actions"><Button onClick={close}>关闭</Button></div>
+      </>}
     </Dialog>
   )
 }
@@ -307,12 +280,6 @@ function ProposalDialog({ proposalId }: { proposalId: string }) {
       </dl>
       <div className="aha-dialog-actions">
         <Button onClick={() => dispatch({ type: 'set-dialog', dialog: null })}>返回提议卡</Button>
-        <Button variant="ghost" onClick={() => dispatch({ type: 'resolve-proposal', proposalId, decision: 'discarded' })}>
-          拒绝
-        </Button>
-        <Button variant="primary" onClick={() => dispatch({ type: 'resolve-proposal', proposalId, decision: 'confirmed' })}>
-          允许
-        </Button>
       </div>
     </Dialog>
   )
@@ -422,87 +389,96 @@ function HistoryDialog({ recordId }: { recordId: string }) {
 }
 
 function NewAgentDialog() {
-  const { dispatch } = useWorkspace()
-  const [mode, setMode] = useState<'pick' | 'manual'>('pick')
+  const { state, dispatch } = useWorkspace()
+  const [method, setMethod] = useState<'manual' | 'external'>('manual')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const [provider, setProvider] = useState<(typeof PROVIDERS)[number]>('Anthropic')
-  const [model, setModel] = useState((PROVIDER_MODELS.Anthropic ?? ['Claude Sonnet'])[0])
-  const [error, setError] = useState<string | null>(null)
-  const { state } = useWorkspace()
-  const models = PROVIDER_MODELS[provider] ?? ['默认模型']
+  const [error, setError] = useState<{ field: 'name' | 'description'; text: string } | null>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const descriptionRef = useRef<HTMLTextAreaElement>(null)
+  const close = () => dispatch({ type: 'set-dialog', dialog: null })
+
+  useEffect(() => {
+    if (method === 'manual') nameRef.current?.focus()
+  }, [method])
+
   return (
-    <Dialog open title="新建智能体" onClose={() => dispatch({ type: 'set-dialog', dialog: null })} width="lg">
-      {mode === 'pick' ? (
-        <div className="aha-source-grid">
-          <button type="button" className="aha-choice" onClick={() => setMode('manual')}>
-            <strong>手动创建</strong>
-            <span>填写名称与描述，生成工作区内的助理。</span>
-          </button>
-          <button type="button" className="aha-choice" onClick={() => dispatch({ type: 'set-dialog', dialog: { type: 'external-agent', step: 1 } })}>
-            <strong>接入外部智能体</strong>
-            <span>从已连接主机扫描并接入。</span>
-          </button>
-        </div>
-      ) : (
-        <form
-          className="aha-form"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (!name.trim()) return setError('请填写名称。')
-            if (name.trim().length > 36) return setError('名称最多 36 个字符。')
-            if (!description.trim()) return setError('请填写描述。')
-            if (description.trim().length > 220) return setError('描述最多 220 个字符。')
-            dispatch({
-              type: 'create-agent',
-              agent: makeCustomAgent(name, description, state.agents.map((item) => item.slug), { aiProvider: provider, aiModel: model }),
-            })
-          }}
-        >
-          <Field label="名称" error={error && !description ? error : undefined}>
-            <TextInput value={name} maxLength={36} onChange={(event) => setName(event.target.value)} />
+    <Dialog open title="新建智能体" onClose={close} width="lg">
+      <div className="aha-agent-methods" role="group" aria-label="创建方式">
+        <Button size="sm" variant={method === 'manual' ? 'primary' : 'secondary'} aria-pressed={method === 'manual'} onClick={() => setMethod('manual')}>手动创建</Button>
+        <Button size="sm" variant={method === 'external' ? 'primary' : 'secondary'} aria-pressed={method === 'external'} onClick={() => setMethod('external')}>接入外部智能体</Button>
+      </div>
+      <div hidden={method !== 'manual'}>
+        <form className="aha-form" onSubmit={(event) => {
+          event.preventDefault()
+          if (!name.trim()) {
+            setError({ field: 'name', text: '请填写名称。' })
+            nameRef.current?.focus()
+            return
+          }
+          if (!description.trim()) {
+            setError({ field: 'description', text: '请填写描述。' })
+            descriptionRef.current?.focus()
+            return
+          }
+          dispatch({ type: 'create-agent', agent: makeCustomAgent(name, description, state.agents.map((item) => item.slug)) })
+        }}>
+          <Field label="名字" error={error?.field === 'name' ? error.text : undefined}>
+            <TextInput ref={nameRef} value={name} maxLength={36} placeholder="例如 PR 审查助理"
+              onChange={(event) => { setName(event.target.value); setError(null) }} />
           </Field>
-          <Field label="描述" error={error && description !== undefined ? error : undefined}>
-            <TextArea value={description} maxLength={220} rows={4} onChange={(event) => setDescription(event.target.value)} />
+          <Field label="描述" hint="其他智能体查找协作对象时会读取这段描述。" error={error?.field === 'description' ? error.text : undefined}>
+            <TextArea ref={descriptionRef} value={description} maxLength={220} rows={3}
+              placeholder="它负责什么、什么时候找它" onChange={(event) => { setDescription(event.target.value); setError(null) }} />
           </Field>
-          <div className="aha-form-split">
-            <Field label="服务商">
-              <select
-                className="aha-input"
-                value={provider}
-                onChange={(event) => {
-                  const next = event.target.value as (typeof PROVIDERS)[number]
-                  setProvider(next)
-                  setModel((PROVIDER_MODELS[next] ?? ['默认模型'])[0])
-                }}
-              >
-                {PROVIDERS.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="模型">
-              <select className="aha-input" value={model} onChange={(event) => setModel(event.target.value)}>
-                {models.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <p className="aha-muted">API Key 请到设置里的「AI 后端」统一管理，不会在创建时单独填写。</p>
           <div className="aha-dialog-actions">
-            <Button onClick={() => setMode('pick')}>返回</Button>
-            <Button variant="primary" type="submit">
-              创建
-            </Button>
+            <Button onClick={close}>取消</Button>
+            <Button variant="primary" type="submit">创建</Button>
           </div>
         </form>
-      )}
+      </div>
+      <div hidden={method !== 'external'}><ExternalAgentWizard active={method === 'external'} onClose={close} /></div>
     </Dialog>
+  )
+}
+
+const AGENT_TOOLS = [
+  { id: 'read-files', name: '读取项目文件' },
+  { id: 'search', name: '搜索资料' },
+  { id: 'run-tests', name: '运行项目测试' },
+]
+
+const AGENT_SKILLS = [
+  { id: 'code-review', name: '代码审查' },
+  { id: 'test-plan', name: '测试方案' },
+  { id: 'organize-notes', name: '整理讨论纪要' },
+]
+
+function AgentCapabilities({ title, action, choices, selected, onChange }: {
+  title: string
+  action: string
+  choices: { id: string; name: string }[]
+  selected: string[]
+  onChange: (values: string[]) => void
+}) {
+  const items = [...choices, ...selected
+    .filter((id) => !choices.some((choice) => choice.id === id))
+    .map((id) => ({ id, name: SKILL_CATALOG.find((skill) => skill.id === id)?.name ?? id }))]
+  return (
+    <section className="aha-agent-capabilities">
+      <h3>{title} <span className="aha-muted">· {selected.length}</span></h3>
+      <p className="aha-muted">{items.filter((item) => selected.includes(item.id)).map((item) => item.name).join('、') || '未添加'}</p>
+      <details>
+        <summary>{action}</summary>
+        {items.map((item) => (
+          <label key={item.id} className="aha-radio">
+            <input type="checkbox" checked={selected.includes(item.id)}
+              onChange={(event) => onChange(event.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))} />
+            {item.name}
+          </label>
+        ))}
+      </details>
+    </section>
   )
 }
 
@@ -513,299 +489,289 @@ function EditAgentDialog({ agentId }: { agentId: string }) {
   const [slug, setSlug] = useState(agent?.slug ?? '')
   const [description, setDescription] = useState(agent?.description ?? '')
   const [role, setRole] = useState(agent?.role ?? '')
-  const [provider, setProvider] = useState(agent?.aiProvider ?? 'Anthropic')
-  const [model, setModel] = useState(agent?.aiModel ?? 'Claude Sonnet')
+  const [provider, setProvider] = useState(agent?.aiProvider || 'Anthropic')
+  const [model, setModel] = useState(agent?.aiModel || PROVIDER_MODELS[provider]?.[0] || '')
   const [reasoning, setReasoning] = useState(agent?.reasoning ?? 'medium')
-  const [more, setMore] = useState(false)
+  const [tools, setTools] = useState(agent?.tools ?? [])
+  const [skills, setSkills] = useState(agent?.skills ?? [])
+  const [error, setError] = useState<{ field: 'name' | 'slug'; text: string } | null>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const slugRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { nameRef.current?.focus() }, [])
   if (!agent) return null
-  const models = PROVIDER_MODELS[provider] ?? ['默认模型']
+  const models = PROVIDER_MODELS[provider] ?? []
+  const options = models.includes(model) || !model ? models : [model, ...models]
+  const close = () => dispatch({ type: 'set-dialog', dialog: null })
+
   return (
-    <Dialog open title={`编辑 ${agent.name}`} onClose={() => dispatch({ type: 'set-dialog', dialog: null })} width="lg">
-      <form
-        className="aha-form"
-        onSubmit={(event) => {
-          event.preventDefault()
-          dispatch({
-            type: 'update-agent',
-            agentId,
-            patch: { name, slug, description, role, aiProvider: provider, aiModel: model, reasoning },
-          })
-        }}
-      >
-        <Field label="名称">
-          <TextInput value={name} maxLength={36} onChange={(event) => setName(event.target.value)} />
+    <Dialog open title="编辑智能体" onClose={close} width="lg">
+      <form className="aha-form" onSubmit={(event) => {
+        event.preventDefault()
+        if (!name.trim()) {
+          setError({ field: 'name', text: '请填写名称。' })
+          nameRef.current?.focus()
+          return
+        }
+        const nextSlug = slug.trim()
+        const valid = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(nextSlug)
+        const duplicate = state.agents.some((item) => item.id !== agentId && item.slug === nextSlug)
+        if (!valid || duplicate) {
+          setError({ field: 'slug', text: duplicate ? '这个标识已被使用。' : '请使用小写字母、数字和单个连字符。' })
+          slugRef.current?.focus()
+          return
+        }
+        dispatch({
+          type: 'update-agent', agentId,
+          patch: { name: name.trim(), slug: nextSlug, description: description.trim(), role: role.trim(), aiProvider: provider, aiModel: model, reasoning, tools, skills },
+        })
+      }}>
+        <Field label="名字" error={error?.field === 'name' ? error.text : undefined}>
+          <TextInput ref={nameRef} value={name} maxLength={36} onChange={(event) => { setName(event.target.value); setError(null) }} />
         </Field>
-        <p className="aha-muted">{description || '还没有描述。'}</p>
         <Field label="描述">
-          <TextArea value={description} maxLength={220} rows={3} onChange={(event) => setDescription(event.target.value)} />
+          <TextArea value={description} maxLength={220} rows={2} onChange={(event) => setDescription(event.target.value)} />
         </Field>
-        <Field label="@标识">
-          <TextInput value={slug} onChange={(event) => setSlug(event.target.value)} />
+        <Field label="唯一标识" hint="工作区内唯一，可用小写字母、数字和连字符。" error={error?.field === 'slug' ? error.text : undefined}>
+          <TextInput ref={slugRef} value={slug} maxLength={32} spellCheck={false}
+            onChange={(event) => { setSlug(event.target.value); setError(null) }} />
         </Field>
-        <Field label="服务商">
-          <select
-            className="aha-input"
-            value={provider}
-            onChange={(event) => {
-              const next = event.target.value
-              setProvider(next)
-              setModel((PROVIDER_MODELS[next] ?? ['默认模型'])[0])
-            }}
-          >
-            {PROVIDERS.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="模型">
-          <select className="aha-input" value={model} onChange={(event) => setModel(event.target.value)}>
-            {models.map((item) => (
-              <option key={item}>{item}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label="推理强度">
-          <select className="aha-input" value={reasoning} onChange={(event) => setReasoning(event.target.value as typeof reasoning)}>
-            <option value="low">低</option>
-            <option value="medium">中</option>
-            <option value="high">高</option>
-          </select>
-        </Field>
-        <p className="aha-muted">工具与技能：{(agent.tools ?? []).concat(agent.skills).join('、') || '未配置'}</p>
-        <Button size="sm" variant="ghost" onClick={() => setMore((value) => !value)}>
-          {more ? '收起更多资料' : '更多资料'}
-        </Button>
-        {more ? (
+        <fieldset className="aha-fieldset">
+          <legend className="aha-fieldset-legend">模型与推理强度</legend>
+          <div className="aha-agent-runtime-fields">
+            <Field label="AI 服务商">
+              <select className="aha-input" value={provider} onChange={(event) => {
+                const next = event.target.value
+                setProvider(next)
+                setModel(PROVIDER_MODELS[next][0])
+              }}>
+                {PROVIDERS.map((item) => <option key={item}>{item}</option>)}
+              </select>
+            </Field>
+            <Field label="模型">
+              <select className="aha-input" value={model} onChange={(event) => setModel(event.target.value)}>
+                {options.map((item) => <option key={item}>{item}</option>)}
+              </select>
+            </Field>
+            <Field label="推理强度">
+              <select className="aha-input" value={reasoning} onChange={(event) => setReasoning(event.target.value as typeof reasoning)}>
+                <option value="low">低</option>
+                <option value="medium">中</option>
+                <option value="high">高</option>
+              </select>
+            </Field>
+          </div>
+        </fieldset>
+        <div className="aha-agent-capability-fields">
+          <AgentCapabilities title="Agent 工具" action="添加工具" choices={AGENT_TOOLS} selected={tools} onChange={setTools} />
+          <AgentCapabilities title="用户技能" action="集成技能" choices={AGENT_SKILLS} selected={skills} onChange={setSkills} />
+        </div>
+        <details className="aha-agent-more"><summary>更多资料</summary>
           <Field label="角色">
-            <TextInput value={role} onChange={(event) => setRole(event.target.value)} />
+            <TextInput value={role} maxLength={36} onChange={(event) => setRole(event.target.value)} />
           </Field>
-        ) : null}
+        </details>
         <div className="aha-dialog-actions">
-          <Button onClick={() => dispatch({ type: 'set-dialog', dialog: null })}>取消</Button>
-          <Button variant="primary" type="submit">
-            保存
-          </Button>
+          <Button onClick={close}>取消</Button>
+          <Button variant="primary" type="submit">保存</Button>
         </div>
       </form>
     </Dialog>
   )
 }
 
-function ExternalAgentDialog() {
+const EXTERNAL_AGENTS = [
+  { name: 'Codex', role: '编码助理', detail: 'OpenAI 编码助理 CLI', local: '0.162.1', remote: '0.162.1', provider: 'OpenAI' },
+  { name: 'Kimi Code', role: '编码助理', detail: 'Moonshot AI 编码助理 CLI', local: '2.0.0', remote: '', provider: 'Kimi Code' },
+  { name: 'Qoder', role: '编码助理', detail: 'Qoder 编码助理 CLI', local: '1.1.67', remote: '1.1.67' },
+  { name: 'OpenClaw', role: '通用助理', detail: '个人助理平台', local: '2026.4.15', remote: '' },
+  { name: 'Amp', role: '编码助理', detail: '通用编码助理 CLI', local: '', remote: '' },
+  { name: 'Claude Code', role: '编码助理', detail: 'Anthropic 编码助理 CLI', local: '', remote: '2.1.0', provider: 'Anthropic' },
+]
+
+function ExternalAgentWizard({ active, onClose }: { active: boolean; onClose: () => void }) {
   const { state, dispatch } = useWorkspace()
-  const dialog = state.dialog
-  if (dialog?.type !== 'external-agent') return null
-  const step = dialog.step
-  const hostId = dialog.hostId
-  const selected = dialog.selected ?? []
-  const drafts = dialog.drafts ?? {}
-  const items = SCAN_CATALOG.filter((item) => item.hostId === hostId)
+  const hosts = state.hosts.filter((item) => item.connectionState !== 'offline')
+  const [hostId, setHostId] = useState(hosts[0]?.id ?? '')
+  const [step, setStep] = useState<1 | 2 | 3>(1)
+  const [selected, setSelected] = useState<string[]>([])
+  const [drafts, setDrafts] = useState<Record<string, { name: string; description: string }>>({})
+  const [scanning, setScanning] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const host = hosts.find((item) => item.id === hostId)
+  const known = EXTERNAL_AGENTS.map((item) => ({
+    ...item,
+    version: hostId === 'device-studio' ? item.local : item.remote,
+    attached: state.agents.some((agent) => agent.source === 'external' && agent.deviceId === hostId && agent.externalProvider === item.name),
+  }))
+  const chosen = known.filter((item) => item.version && !item.attached && selected.includes(item.name))
+
+  useEffect(() => {
+    if (!scanning || !active) return
+    const timer = window.setTimeout(() => setScanning(false), 360)
+    return () => window.clearTimeout(timer)
+  }, [scanning, active])
+
+  const scan = () => {
+    setStep(2)
+    setScanning(true)
+  }
+
+  const editDraft = (key: string, patch: Partial<{ name: string; description: string }>) => {
+    setDrafts((current) => ({ ...current, [key]: { ...(current[key] ?? { name: key, description: '' }), ...patch } }))
+    setError(null)
+  }
+
   return (
-    <Dialog open title="接入外部智能体" onClose={() => dispatch({ type: 'set-dialog', dialog: null })} width="lg">
+    <div className="aha-form">
+      <p className="aha-muted">第 {step} 步，共 3 步 · {step === 1 ? '选择主机' : step === 2 ? host?.name : '为智能体命名'} · 模拟接入</p>
       {step === 1 ? (
-        <div className="aha-form">
-          <p className="aha-dialog-copy">请先选择一台已连接主机。更换主机会清空本次扫描结果。</p>
-          <ul className="aha-picker-list">
-            {state.hosts.map((host) => (
-              <li key={host.id}>
-                <button
-                  type="button"
-                  className={hostId === host.id ? 'is-selected' : ''}
-                  onClick={() => dispatch({ type: 'set-dialog', dialog: { type: 'external-agent', step: 1, hostId: host.id, selected: [], drafts: {} } })}
-                >
-                  <strong>{host.name}</strong>
-                  <span>{host.hostAddress}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="aha-dialog-actions">
-            <Button onClick={() => dispatch({ type: 'set-dialog', dialog: { type: 'new-agent' } })}>返回</Button>
-            <Button variant="primary" disabled={!hostId} onClick={() => dispatch({ type: 'set-dialog', dialog: { type: 'external-agent', step: 2, hostId, selected: [], drafts: {} } })}>
-              扫描
-            </Button>
-          </div>
-        </div>
+        <>
+          <fieldset className="aha-fieldset">
+            <legend className="aha-fieldset-legend">主机</legend>
+            <ul className="aha-scan-list">
+              {hosts.map((item) => <li key={item.id}>
+                <label>
+                  <input type="radio" name="external-host" checked={hostId === item.id} onChange={() => {
+                    setHostId(item.id)
+                    setSelected([])
+                    setDrafts({})
+                    setError(null)
+                  }} />
+                  <strong>{item.name}</strong><span>已连接</span>
+                </label>
+              </li>)}
+            </ul>
+            {!hosts.length ? <p className="aha-muted">暂无已连接主机</p> : null}
+          </fieldset>
+          <div className="aha-dialog-actions"><Button onClick={onClose}>取消</Button><Button variant="primary" disabled={!host} onClick={scan}>扫描主机</Button></div>
+        </>
       ) : null}
       {step === 2 ? (
-        <div className="aha-form">
-          <p className="aha-dialog-copy">已扫描到可接入的外部助理。未安装或已接入的条目不可选。</p>
-          <ul className="aha-scan-list">
-            {items.map((item) => {
-              const disabled = item.status !== 'available'
-              const checked = selected.includes(item.id)
+        <>
+          <div className="aha-agent-methods">
+            <p role="status" className="aha-muted">{scanning ? `正在扫描 ${host?.name ?? ''}…` : `检测到 ${known.filter((item) => item.version).length} 个智能体，${known.filter((item) => item.version && !item.attached).length} 个可接入。`}</p>
+            <Button size="sm" variant="ghost" disabled={scanning || !host} onClick={scan}>重新扫描</Button>
+          </div>
+          {!scanning ? <ul className="aha-scan-list" aria-label="扫描结果">
+            {known.map((item) => {
+              const disabled = !item.version || item.attached
               return (
-                <li key={item.id}>
-                  <label className={disabled ? 'is-disabled' : ''}>
-                    <input
-                      type="checkbox"
-                      disabled={disabled}
-                      checked={checked}
-                      onChange={() => {
-                        const next = checked ? selected.filter((id) => id !== item.id) : [...selected, item.id]
-                        dispatch({ type: 'set-dialog', dialog: { ...dialog, selected: next } })
-                      }}
-                    />
-                    <strong>{item.name}</strong>
-                    <span>
-                      {item.version} · {item.status === 'missing' ? '未安装' : item.status === 'connected' ? '已接入' : '可接入'}
-                    </span>
-                  </label>
-                </li>
+                <li key={item.name}><label className={disabled ? 'is-disabled' : undefined}>
+                  <input type="checkbox" disabled={disabled} checked={!disabled && selected.includes(item.name)}
+                    onChange={(event) => setSelected((current) => event.target.checked ? [...current, item.name] : current.filter((name) => name !== item.name))} />
+                  <strong>{item.name}</strong><span>{item.attached ? '已接入' : item.version || '未安装'} · {item.detail}</span>
+                </label></li>
               )
             })}
-          </ul>
+          </ul> : null}
           <div className="aha-dialog-actions">
-            <Button onClick={() => dispatch({ type: 'set-dialog', dialog: { type: 'external-agent', step: 1, hostId } })}>返回</Button>
-            <Button onClick={() => dispatch({ type: 'toast', message: '已重新扫描，结果保持示例状态。' })}>重新扫描</Button>
-            <Button
-              variant="primary"
-              disabled={selected.length === 0}
-              onClick={() => {
-                const nextDrafts: Record<string, { name: string; description: string }> = {}
-                selected.forEach((id) => {
-                  const item = items.find((row) => row.id === id)
-                  nextDrafts[id] = drafts[id] ?? { name: item?.name ?? '', description: '' }
-                })
-                dispatch({ type: 'set-dialog', dialog: { type: 'external-agent', step: 3, hostId, selected, drafts: nextDrafts } })
-              }}
-            >
-              下一步
-            </Button>
+            <Button onClick={() => { setScanning(false); setStep(1) }}>上一步</Button>
+            <Button variant="primary" disabled={scanning || !chosen.length} onClick={() => setStep(3)}>下一步</Button>
           </div>
-        </div>
+        </>
       ) : null}
       {step === 3 ? (
-        <form
-          className="aha-form"
-          onSubmit={(event) => {
-            event.preventDefault()
-            for (const id of selected) {
-              const item = items.find((row) => row.id === id)
-              const draft = drafts[id]
-              if (!draft?.name.trim() || draft.name.trim().length > 36) {
-                dispatch({ type: 'toast', message: '请为每个助理填写不超过 36 字的名称。' })
-                return
-              }
-              if (draft.description.length > 240) {
-                dispatch({ type: 'toast', message: '描述最多 240 个字符。' })
-                return
-              }
-              dispatch({
-                type: 'create-agent',
-                agent: {
-                  ...makeCustomAgent(draft.name, draft.description || `${item?.name} 外部接入`, state.agents.map((row) => row.slug)),
-                  source: 'external',
-                  deviceId: hostId,
-                  externalProvider: item?.externalProvider,
-                  version: item?.version,
-                },
-              })
-            }
-            dispatch({ type: 'toast', message: '外部智能体已接入。' })
-            dispatch({ type: 'set-dialog', dialog: null })
-            dispatch({ type: 'set-settings-group', group: 'agents' })
-          }}
-        >
-          {selected.map((id) => {
-            const item = items.find((row) => row.id === id)
-            const draft = drafts[id] ?? { name: '', description: '' }
-            const host = state.hosts.find((row) => row.id === hostId)
+        <form className="aha-form" onSubmit={(event) => {
+          event.preventDefault()
+          if (!host || !chosen.length) return
+          const missing = chosen.find((item) => !(drafts[item.name] ?? { name: item.name }).name.trim())
+          if (missing) {
+            setError(`请输入 ${missing.name} 的名称。`)
+            const field = event.currentTarget.elements.namedItem(`name-${missing.name}`)
+            if (field instanceof HTMLInputElement) field.focus()
+            return
+          }
+          const slugs = state.agents.map((item) => item.slug)
+          const agents = chosen.map((item) => {
+            const draft = drafts[item.name] ?? { name: item.name, description: '' }
+            const agent = makeCustomAgent(draft.name, draft.description, slugs, { aiProvider: item.provider })
+            slugs.push(agent.slug)
+            return { ...agent, source: 'external' as const, role: item.role, deviceId: host.id, externalProvider: item.name, version: item.version }
+          })
+          agents.forEach((agent) => dispatch({ type: 'create-agent', agent }))
+          dispatch({ type: 'toast', message: `已接入 ${agents.length} 个外部智能体。` })
+        }}>
+          {chosen.map((item) => {
+            const draft = drafts[item.name] ?? { name: item.name, description: '' }
             return (
-              <fieldset key={id} className="aha-fieldset">
-                <legend className="aha-fieldset-legend">{item?.name}</legend>
-                <p className="aha-muted">
-                  {host?.name} · {item?.version}
-                </p>
+              <fieldset key={item.name} className="aha-fieldset">
+                <legend className="aha-fieldset-legend">{item.name} · {item.version}</legend>
                 <Field label="名称">
-                  <TextInput
-                    value={draft.name}
-                    maxLength={36}
-                    onChange={(event) =>
-                      dispatch({
-                        type: 'set-dialog',
-                        dialog: { ...dialog, drafts: { ...drafts, [id]: { ...draft, name: event.target.value } } },
-                      })
-                    }
-                  />
+                  <TextInput name={`name-${item.name}`} value={draft.name} maxLength={36} onChange={(event) => editDraft(item.name, { name: event.target.value })} />
                 </Field>
-                <Field label="描述（选填）">
-                  <TextArea
-                    value={draft.description}
-                    maxLength={240}
-                    rows={3}
-                    onChange={(event) =>
-                      dispatch({
-                        type: 'set-dialog',
-                        dialog: { ...dialog, drafts: { ...drafts, [id]: { ...draft, description: event.target.value } } },
-                      })
-                    }
-                  />
+                <Field label="描述（可选）">
+                  <TextArea value={draft.description} maxLength={240} rows={2}
+                    onChange={(event) => editDraft(item.name, { description: event.target.value })} />
                 </Field>
               </fieldset>
             )
           })}
+          <p className="aha-muted">运行于 {host?.name}</p>
+          {error ? <p className="aha-field-error" role="alert">{error}</p> : null}
           <div className="aha-dialog-actions">
-            <Button onClick={() => dispatch({ type: 'set-dialog', dialog: { type: 'external-agent', step: 2, hostId, selected, drafts } })}>
-              返回
-            </Button>
-            <Button variant="primary" type="submit">
-              接入
-            </Button>
+            <Button onClick={() => { setError(null); setStep(2) }}>上一步</Button>
+            <Button variant="primary" type="submit" disabled={!chosen.length}>{chosen.length === 1 ? `接入 ${chosen[0].name}` : `接入 ${chosen.length} 个智能体`}</Button>
           </div>
         </form>
       ) : null}
-    </Dialog>
+    </div>
   )
+}
+
+function parseHostAddress(value: string) {
+  try { return new URL(value.trim()).href } catch { return null }
 }
 
 function RemoteHostDialog() {
   const { state, dispatch } = useWorkspace()
   const [name, setName] = useState('')
   const [address, setAddress] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [checking, setChecking] = useState(false)
+  const [error, setError] = useState<{ field: 'name' | 'address'; text: string } | null>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const addressRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { nameRef.current?.focus() }, [])
+
   return (
-    <Dialog open title="添加远程主机" onClose={() => dispatch({ type: 'set-dialog', dialog: null })}>
-      <form
-        className="aha-form"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (!name.trim()) return setError('请填写主机名称。')
-          if (name.trim().length > 40) return setError('名称最多 40 个字符。')
-          if (state.hosts.some((item) => item.name === name.trim())) return setError('已有同名主机。')
-          const addressError = validateHostAddress(address)
-          if (addressError) return setError(addressError)
-          if (state.hosts.some((item) => item.hostAddress === address.trim())) return setError('这个地址已经添加过了。')
-          setChecking(true)
-          window.setTimeout(() => {
-            dispatch({
-              type: 'add-host',
-              host: {
-                id: uid('host'),
-                name: name.trim(),
-                hostAddress: address.trim(),
-                connectionState: 'simulated',
-                remoteReconnect: true,
-              },
-            })
-            setChecking(false)
-          }, 400)
-        }}
-      >
-        <Field label="主机名称" error={error && error.includes('名称') ? error : undefined}>
-          <TextInput value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
+    <Dialog open title="新增远程主机" onClose={() => dispatch({ type: 'set-dialog', dialog: null })}>
+      <form className="aha-form" onSubmit={(event) => {
+        event.preventDefault()
+        const title = name.trim()
+        const nameError = !title ? '请填写主机名称。' : state.hosts.some((item) => item.name.toLowerCase() === title.toLowerCase()) ? '已有同名主机。' : null
+        if (nameError) {
+          setError({ field: 'name', text: nameError })
+          nameRef.current?.focus()
+          return
+        }
+        const normalized = parseHostAddress(address)
+        const addressError = validateHostAddress(address) ?? (!normalized ? '请使用有效的 HTTP 或 HTTPS 地址。'
+          : state.hosts.some((item) => parseHostAddress(item.hostAddress) === normalized) ? '这个地址已经添加过了。' : null)
+        if (addressError) {
+          setError({ field: 'address', text: addressError })
+          addressRef.current?.focus()
+          return
+        }
+        dispatch({
+          type: 'add-host',
+          host: {
+            id: uid('host'),
+            name: title,
+            hostAddress: address.trim(),
+            connectionState: 'simulated',
+            remoteReconnect: state.prefs.remoteReconnect ?? true,
+          },
+        })
+      }}>
+        <Field label="主机名称" error={error?.field === 'name' ? error.text : undefined}>
+          <TextInput ref={nameRef} value={name} maxLength={40} placeholder="例如 构建主机"
+            onChange={(event) => { setName(event.target.value); setError(null) }} />
         </Field>
-        <Field label="连接地址" error={error && !error.includes('名称') ? error : undefined}>
-          <TextInput value={address} maxLength={240} placeholder="https://10.0.0.8:7420" onChange={(event) => setAddress(event.target.value)} />
+        <Field label="连接地址" error={error?.field === 'address' ? error.text : undefined}>
+          <TextInput ref={addressRef} value={address} maxLength={240} placeholder="https://build.example.com:8080" inputMode="url"
+            autoComplete="off" spellCheck={false} onChange={(event) => { setAddress(event.target.value); setError(null) }} />
         </Field>
         <div className="aha-dialog-actions">
           <Button onClick={() => dispatch({ type: 'set-dialog', dialog: null })}>取消</Button>
-          <Button variant="primary" type="submit" disabled={checking}>
-            {checking ? '正在校验…' : '校验并添加'}
-          </Button>
+          <Button variant="primary" type="submit">添加并连接</Button>
         </div>
       </form>
     </Dialog>

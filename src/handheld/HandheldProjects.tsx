@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { PuzzleCompanion } from '../components/PuzzleCompanion'
 import { HOST_ID, YOU_ID } from '../data'
-import { IconAt, IconChevronDown, IconChevronRight, IconClone, IconFolder, IconPlus } from '../icons'
+import { IconChevronDown, IconChevronRight, IconPlus } from '../icons'
 import { nowIso, sameName, uid } from '../lib'
 import { buildProject, useWorkspace } from '../store'
 import { TASK_STATUS_LABEL, type Agent, type Approval, type Project, type ProjectSource, type Task, type TaskStatus } from '../types'
 import {
   PortraitApproval,
+  PortraitApprovalStack,
   PortraitComposer,
   PortraitDialog,
   PortraitMessage,
@@ -15,9 +16,9 @@ import {
 import './handheld-projects.css'
 
 const SOURCES = [
-  { value: 'blank', label: '新建空项目', Icon: IconPlus },
-  { value: 'local', label: '打开文件夹', Icon: IconFolder },
-  { value: 'clone', label: 'Git 克隆', Icon: IconClone },
+  { value: 'blank', label: '新建空项目' },
+  { value: 'local', label: '打开工作设备上的文件夹' },
+  { value: 'clone', label: '从 Git 或 GitHub 克隆' },
 ] as const
 
 const TASK_FILTERS = ['all', 'todo', 'doing', 'review', 'done'] as const
@@ -29,28 +30,42 @@ function workerIds(tasks: Task[]) {
     .filter((id) => id !== HOST_ID && id !== YOU_ID)
 }
 
-function openProjectDiscussion(workspace: Workspace, project: Project) {
-  if (workspace.state.discussions.some((item) => item.projectId === project.id && !item.taskId)) return
+export function ensureHandheldDiscussion(workspace: Workspace, project: Project, task?: Task) {
+  if (workspace.state.discussions.some((item) => item.projectId === project.id && item.taskId === task?.id)) return
   const tasks = workspace.state.tasks.filter((task) => task.projectId === project.id)
+  const participants = new Set([YOU_ID, HOST_ID, ...(task ? [task.ownerAgentId] : workerIds(tasks))])
   workspace.dispatch({
     type: 'create-discussion',
     discussion: {
       id: uid('disc'),
       projectId: project.id,
-      title: `${project.name}讨论`,
-      goal: '',
+      taskId: task?.id,
+      title: task ? `${task.name}讨论` : `${project.name}讨论`,
+      goal: task?.goal ?? '',
       startedAt: nowIso(),
-      participantIds: [YOU_ID, HOST_ID, ...workerIds(tasks)],
-      relatedTaskIds: tasks.map((task) => task.id),
+      participantIds: [...participants],
+      relatedTaskIds: task ? [task.id] : tasks.map((item) => item.id),
       invitedIds: [],
       mentionedIds: [],
     },
   })
 }
 
-export function sendHandheldDiscussionText(workspace: Workspace, projectId: string, text: string) {
-  const { state, dispatch, sendText, agent } = workspace
-  const discussion = state.discussions.find((item) => item.projectId === projectId && !item.taskId)
+function projectReport(workspace: Workspace, projectId: string) {
+  const tasks = workspace.state.tasks.filter((task) => task.projectId === projectId)
+  const request = workspace.pendingOf(projectId)[0]
+  const task = tasks.find((item) => item.id === request?.taskId)
+    ?? tasks.find((item) => item.status === 'doing')
+    ?? tasks.find((item) => item.status === 'review')
+    ?? tasks[0]
+  if (!task) return '项目暂无任务'
+  const status = request ? (request.options?.length ? '待决策' : '待审批') : TASK_STATUS_LABEL[task.status]
+  return `${task.name} · ${taskProgress(task, workspace.state.events)}% · ${status}`
+}
+
+export function sendHandheldDiscussionText(workspace: Workspace, projectId: string, text: string, preserveDraft = false, taskId?: string) {
+  const { state, dispatch, agent } = workspace
+  const discussion = state.discussions.find((item) => item.projectId === projectId && item.taskId === taskId)
   const note = text.trim()
   if (!discussion || !note) return
 
@@ -59,27 +74,26 @@ export function sendHandheldDiscussionText(workspace: Workspace, projectId: stri
     .map(agent)
     .filter((person): person is Agent => Boolean(person))
     .sort((a, b) => b.name.length - a.name.length)
-    .find((person) => note.includes(`@${person.name}`) || note.includes(`@${person.slug}`))
-  const wantsTask = /(?:新建|创建|新增|派发|安排|分派|起草|整理|提议|拆分).{0,18}(?:任务|待办)|(?:任务|待办).{0,12}(?:新建|派发|提议)/u.test(note)
-  if (!wantsTask && !mention) {
-    sendText('discussion', discussion.id, note, projectId)
-    return
-  }
-  dispatch({ type: 'send-message', channelType: 'discussion', channelId: discussion.id, projectId, text: note })
+    .find((person) => note.includes(`@${person.name}`))
+  const wantsTask = !mention && /(?:新建|创建|拆成|派发).{0,8}任务/u.test(note)
+  const reply = (answer: string, authorId = HOST_ID) => dispatch({
+    type: 'send-message', channelType: 'discussion', channelId: discussion.id, projectId,
+    text: answer, authorId, role: authorId === HOST_ID ? 'host' : 'agent',
+  })
+  dispatch({ type: 'send-message', channelType: 'discussion', channelId: discussion.id, projectId, text: note, preserveDraft })
 
   if (wantsTask) {
     if (state.proposals.some((item) => item.discussionId === discussion.id && item.status === 'pending')) {
-      dispatch({ type: 'toast', message: '请先处理当前的任务提议。' })
+      reply('请先处理这条对话中已有的任务提议。')
       return
     }
-    const assignee = mention?.id
-      ?? discussion.participantIds.find((id) => id !== HOST_ID && id !== YOU_ID && agent(id))
+    const assignee = discussion.participantIds.find((id) => id !== HOST_ID && id !== YOU_ID && agent(id))
       ?? state.agents.find((person) => person.projectId === projectId)?.id
       ?? state.agents.find((person) => person.id !== HOST_ID && person.id !== YOU_ID)?.id
       ?? HOST_ID
     const quotedTitle = note.match(/[「“]([^」”]+)[」”]/u)?.[1]
     const requestedTitle = note.replace(/^.*?(?:任务|待办)[：:\s]*/u, '').trim()
-    const name = (quotedTitle || requestedTitle || discussion.title).slice(0, 40).replace(/[。！？!?]$/u, '')
+    const name = (quotedTitle || requestedTitle || discussion.title).slice(0, 60).replace(/[。！？!?]$/u, '')
     dispatch({
       type: 'add-proposal',
       proposal: {
@@ -99,16 +113,11 @@ export function sendHandheldDiscussionText(workspace: Workspace, projectId: stri
   }
 
   if (mention) {
-    dispatch({
-      type: 'send-message',
-      channelType: 'discussion',
-      channelId: discussion.id,
-      projectId,
-      text: '收到，我会结合这个项目的目标补充看法。',
-      authorId: mention.id,
-      role: 'agent',
-    })
-  }
+    const activeTask = state.tasks.find((item) => item.projectId === projectId && item.ownerAgentId === mention.id && item.status === 'doing')
+    reply(activeTask?.latestUpdate || '我已收到讨论内容，可以补充执行范围和验收项。', mention.id)
+  } else if (/进展|进度|审批|汇报|状态/u.test(note)) {
+    reply(projectReport(workspace, projectId))
+  } else reply('收到。我们可以先明确方案和验收要求。需要派发时，可以在这里让我创建任务提议。')
 }
 
 function ProjectTaskRow({
@@ -147,7 +156,7 @@ function NewProjectDialog({ onClose, onCreate }: { onClose: () => void; onCreate
   const [error, setError] = useState<{ field: 'name' | 'location'; message: string } | null>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   const locationRef = useRef<HTMLInputElement>(null)
-  const locationLabel = source === 'local' ? '工作设备上的文件夹路径' : '仓库地址'
+  const locationLabel = source === 'local' ? '文件夹路径' : 'Git 仓库地址'
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -178,32 +187,14 @@ function NewProjectDialog({ onClose, onCreate }: { onClose: () => void; onCreate
       }),
       name: title,
     }
-    dispatch({ type: 'create-project', project, entry: 'discussion' })
+    dispatch({ type: 'create-project', project, entry: 'discussion', openDesktop: false })
     onCreate(project.id)
   }
 
   return (
     <PortraitDialog title="新建项目" onClose={onClose}>
       <form className="hhp-project-form" onSubmit={submit} noValidate>
-        <fieldset className="hhp-project-sources">
-          <legend>项目来源</legend>
-          {SOURCES.map(({ value, label, Icon }) => (
-            <label key={value} className={source === value ? 'is-selected' : undefined}>
-              <input
-                type="radio"
-                name="handheld-project-source"
-                checked={source === value}
-                onChange={() => {
-                  setSource(value)
-                  setLocation('')
-                  if (error?.field === 'location') setError(null)
-                }}
-              />
-              <Icon size={16} />
-              <span>{label}</span>
-            </label>
-          ))}
-        </fieldset>
+        <p className="hhp-muted">模拟创建项目</p>
         <label className="hhp-project-field">
           <span>项目名称</span>
           <input
@@ -220,6 +211,16 @@ function NewProjectDialog({ onClose, onCreate }: { onClose: () => void; onCreate
             }}
           />
           {error?.field === 'name' ? <small id="hhp-project-name-error" role="alert">{error.message}</small> : null}
+        </label>
+        <label className="hhp-project-field">
+          <span>创建方式</span>
+          <select value={source} onChange={(event) => {
+            setSource(event.currentTarget.value as ProjectSource)
+            setLocation('')
+            if (error?.field === 'location') setError(null)
+          }}>
+            {SOURCES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+          </select>
         </label>
         {source !== 'blank' ? (
           <label className="hhp-project-field">
@@ -250,19 +251,22 @@ function NewProjectDialog({ onClose, onCreate }: { onClose: () => void; onCreate
 }
 
 export function HandheldProjects({
+  creating,
+  onCloseCreate,
   onDiscussion,
   onTask,
 }: {
+  creating: boolean
+  onCloseCreate: () => void
   onDiscussion: (projectId: string) => void
   onTask: (taskId: string) => void
 }) {
   const workspace = useWorkspace()
   const { state, pendingOf, dispatch } = workspace
   const [collapsed, setCollapsed] = useState<string[]>([])
-  const [creating, setCreating] = useState(false)
   const [newest, setNewest] = useState<string | null>(null)
   const newProjectRow = useRef<HTMLButtonElement>(null)
-  const projects = [...state.projects].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+  const projects = state.projects
 
   useEffect(() => {
     if (!newest) return
@@ -275,12 +279,6 @@ export function HandheldProjects({
 
   return (
     <div className="hhp-projects">
-      <div className="hhp-project-tools">
-        <button type="button" className="hhp-button is-primary" onClick={() => setCreating(true)}>
-          <IconPlus size={16} />
-          新建项目
-        </button>
-      </div>
       {projects.length ? (
         <ul className="hhp-project-list">
           {projects.map((project) => {
@@ -300,7 +298,7 @@ export function HandheldProjects({
                     type="button"
                     className="hhp-project-title-link"
                     onClick={() => {
-                      openProjectDiscussion(workspace, project)
+                      ensureHandheldDiscussion(workspace, project)
                       onDiscussion(project.id)
                     }}
                   >
@@ -341,9 +339,9 @@ export function HandheldProjects({
       ) : <p className="hhp-empty">暂无项目，可以先创建一个项目。</p>}
       {creating ? (
         <NewProjectDialog
-          onClose={() => setCreating(false)}
+          onClose={onCloseCreate}
           onCreate={(id) => {
-            setCreating(false)
+            onCloseCreate()
             setNewest(id)
             dispatch({ type: 'toast', message: '项目已创建。' })
           }}
@@ -361,18 +359,17 @@ function DiscussionProposal({ id, onTask }: { id: string; onTask: (id: string) =
   return (
     <article className="hhp-card hhp-project-proposal">
       <p className={`hhp-project-status${proposal.status === 'pending' ? ' is-pending' : ''}`}>
-        {proposal.status === 'pending' ? '任务提议' : proposal.status === 'confirmed' ? '已派发' : '已取消'}
+        {proposal.status === 'pending' ? '待确认 · 新任务' : proposal.status === 'confirmed' ? '已派发' : '已取消'}
       </p>
       <h3>{proposal.draftName ?? proposal.goal}</h3>
       <p className="hhp-muted">负责人 · {agentName(proposal.ownerAgentId)}</p>
-      {proposal.draftName && proposal.goal !== proposal.draftName ? <p>{proposal.goal}</p> : null}
       {proposal.status === 'pending' ? (
         <div className="hhp-project-form-actions">
           <button
             className="hhp-button is-quiet"
             type="button"
             onClick={() => dispatch({ type: 'resolve-proposal', proposalId: id, decision: 'discarded' })}
-          >取消提议</button>
+          >取消</button>
           <button
             className="hhp-button is-primary"
             type="button"
@@ -402,33 +399,23 @@ function DiscussionApprovals({
 
   return (
     <section className="hhp-project-approval-stack" aria-label="项目待审批">
-      <h2 className="hhp-section-title">待审批 <span>{pending.length}</span></h2>
-      {(expanded ? pending : pending.slice(0, 1)).map((approval) => (
-        <PortraitApproval key={approval.id} approval={approval} onTask={onTask} onShowApproval={onShowApproval} />
-      ))}
-      {pending.length > 1 ? (
-        <button
-          type="button"
-          className="hhp-button is-quiet hhp-project-approval-toggle"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? '收起其余审批' : `展开其余 ${pending.length - 1} 条审批`}
-          <IconChevronDown size={16} />
-        </button>
-      ) : null}
+      <p className="hhp-message-meta"><strong>Aha Host</strong></p>
+      <PortraitApprovalStack lead={pending[0]} remaining={pending.slice(1)} expanded={expanded} onExpand={() => setExpanded(!expanded)}
+        onTask={onTask} onShowApproval={onShowApproval} />
     </section>
   )
 }
 
 export function HandheldDiscussion({
   projectId,
+  taskId,
   onTask,
   onShowApproval,
   draft,
   onDraftChange,
 }: {
   projectId: string
+  taskId?: string
   onTask: (taskId: string) => void
   onShowApproval: (id: string) => void
   draft: string
@@ -437,9 +424,8 @@ export function HandheldDiscussion({
   const workspace = useWorkspace()
   const { state, agent, dispatch, pendingOf } = workspace
   const [inviting, setInviting] = useState(false)
-  const [mentioning, setMentioning] = useState(false)
-  const composer = useRef<HTMLDivElement>(null)
-  const discussion = state.discussions.find((item) => item.projectId === projectId && !item.taskId)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const discussion = state.discussions.find((item) => item.projectId === projectId && item.taskId === taskId)
 
   const logEnd = useRef<HTMLDivElement>(null)
   const messages = state.messages.filter((item) => item.channelType === 'discussion' && item.channelId === discussion?.id)
@@ -459,24 +445,32 @@ export function HandheldDiscussion({
 
   if (!discussion) return <p className="hhp-empty">暂无项目讨论。</p>
 
-  const tasks = state.tasks.filter((task) => task.projectId === projectId)
-  const pending = pendingOf(projectId)
-  const priority = tasks.find((task) => task.id === pending[0]?.taskId)
-    ?? tasks.find((task) => task.status === 'doing')
-    ?? tasks.find((task) => task.status === 'review')
-    ?? tasks[0]
-  const priorityLabel = priority
-    ? pending.some((item) => item.taskId === priority.id) ? '待审批' : TASK_STATUS_LABEL[priority.status]
-    : null
+  const tasks = state.tasks.filter((task) => task.projectId === projectId && (!taskId || task.id === taskId))
+  const pending = pendingOf(projectId).filter((request) => !taskId || request.taskId === taskId)
+  const report = taskId ? tasks[0]?.name ?? '当前任务' : projectReport(workspace, projectId)
   const people = discussion.participantIds.filter((id) => id !== YOU_ID).map(agent).filter((person): person is Agent => Boolean(person))
-  const mentionable = people.filter((person) => person.id !== HOST_ID)
   const inviteList = state.agents.filter((person) => person.id !== YOU_ID && person.id !== HOST_ID && !discussion.participantIds.includes(person.id))
-  const results = state.approvals.filter((item) => item.status !== 'pending' && tasks.some((task) => task.id === item.taskId))
+  const resolved = state.approvals.filter((item) => item.status !== 'pending' && tasks.some((task) => task.id === item.taskId))
+  const resolvedEntries = resolved.map((approval) => {
+    const receipt = state.events.findLast((event) => event.type === 'approval' && event.approvalId === approval.id)
+    return {
+      type: 'approval' as const, id: approval.id, approval, at: receipt?.occurredAt ?? approval.requestedAt,
+      receipt: receipt ? `${tasks.find((item) => item.id === approval.taskId)?.name}：${receipt.text}` : undefined,
+    }
+  })
+  const thread = [
+    ...messages.filter((message) => message.role !== 'host' || !resolvedEntries.some((item) => item.receipt === message.text))
+      .map((message) => ({ type: 'message' as const, id: message.id, at: message.createdAt, message })),
+    ...resolvedEntries,
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 
-  const mention = (person: Agent) => {
-    onDraftChange(`${draft.trimEnd()}${draft.trimEnd() ? ' ' : ''}@${person.name} `.slice(0, 600))
-    setMentioning(false)
-    composer.current?.querySelector<HTMLElement>('textarea, input')?.focus()
+  function jumpToApproval() {
+    const card = bodyRef.current?.querySelector<HTMLElement>('[data-pending-approval]')
+    const scroll = bodyRef.current?.closest('.hhp-scroll')
+    if (!card || !scroll) return
+    const headerHeight = bodyRef.current?.previousElementSibling?.getBoundingClientRect().height ?? 0
+    scroll.scrollBy({ top: card.getBoundingClientRect().top - scroll.getBoundingClientRect().top - headerHeight })
+    card.querySelector<HTMLElement>('.hhp-approval-task')?.focus({ preventScroll: true })
   }
 
   return (
@@ -485,16 +479,11 @@ export function HandheldDiscussion({
         <PuzzleCompanion mood={pending.length ? 'waiting' : 'present'} size={48} />
         <div>
           <h2>Aha 助理</h2>
-          {priority ? (
-            <button type="button" className="hhp-project-priority" onClick={() => onTask(priority.id)}>
-              <span>{priority.name}</span>
-              <span>{taskProgress(priority, state.events)}% · {priorityLabel}</span>
-              <IconChevronRight size={16} />
-            </button>
-          ) : <p>项目暂无任务</p>}
+          {pending.length ? <button type="button" className="hhp-project-priority" onClick={jumpToApproval}>{report}</button>
+            : <p>{report}</p>}
         </div>
       </div>
-      <div className="hhp-project-discussion-body">
+      <div className="hhp-project-discussion-body" ref={bodyRef}>
         <div className="hhp-project-people">
           <ul aria-label="讨论参与者">
             {people.map((person) => <li key={person.id}>{person.id === HOST_ID ? 'Aha Host' : person.name}</li>)}
@@ -503,56 +492,29 @@ export function HandheldDiscussion({
         </div>
         <DiscussionApprovals pending={pending} onTask={onTask} onShowApproval={onShowApproval} />
         <section className="hhp-project-log" aria-label="项目讨论记录">
-          {messages.length ? messages.map((message) => (
-            <div className="hhp-project-log-item" key={message.id}>
-              <PortraitMessage message={message} />
-              {message.proposalId ? <DiscussionProposal id={message.proposalId} onTask={onTask} /> : null}
+          {thread.length ? thread.map((entry) => entry.type === 'message' ? (
+            <div className="hhp-project-log-item" key={entry.id}>
+              <PortraitMessage message={entry.message} hostName="Aha Host" />
+              {entry.message.proposalId ? <DiscussionProposal id={entry.message.proposalId} onTask={onTask} /> : null}
             </div>
-          )) : <p className="hhp-empty">暂无讨论记录。</p>}
+          ) : (
+            <article className="hhp-project-log-item" key={entry.id}>
+              <p className="hhp-message-meta"><strong>Aha Host</strong></p>
+              <PortraitApproval approval={entry.approval} onTask={onTask} onShowApproval={onShowApproval} />
+            </article>
+          )) : <p className="hhp-empty">我们来讨论{workspace.project(projectId)?.name ?? '这个项目'}。你想先确认哪个问题？</p>}
           <div className="hhp-project-log-end" ref={logEnd} />
         </section>
-        {results.length ? (
-          <section className="hhp-project-approval-stack" aria-label="已处理审批">
-            <h2 className="hhp-section-title">已处理审批</h2>
-            {results.map((approval) => (
-              <PortraitApproval key={approval.id} approval={approval} onTask={onTask} onShowApproval={onShowApproval} />
-            ))}
-          </section>
-        ) : null}
       </div>
-      <div className="hhp-project-composer" ref={composer}>
-        {mentioning && mentionable.length ? (
-          <div className="hhp-project-mentions" id="hhp-discussion-mentions" aria-label="选择点名对象">
-            {mentionable.map((person) => (
-              <button key={person.id} className="hhp-button is-quiet" type="button" onClick={() => mention(person)}>
-                @{person.name}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        <div className="hhp-project-composer-row">
-          {mentionable.length ? (
-            <button
-              className="hhp-icon-button"
-              type="button"
-              aria-label="点名智能体"
-              aria-expanded={mentioning}
-              onClick={() => setMentioning((open) => !open)}
-            >
-              <IconAt size={18} />
-            </button>
-          ) : null}
+      <div className="hhp-project-composer">
           <PortraitComposer
             value={draft}
             onChange={onDraftChange}
             onSend={(value) => {
-              sendHandheldDiscussionText(workspace, projectId, value)
-              onDraftChange('')
-              setMentioning(false)
+              sendHandheldDiscussionText(workspace, projectId, value, false, taskId)
             }}
-            label="发消息给项目讨论"
+            label={taskId ? '发消息给 任务讨论' : '发消息给 项目讨论'}
           />
-        </div>
       </div>
       {inviting ? (
         <PortraitDialog title="邀请智能体" onClose={() => setInviting(false)}>
@@ -574,6 +536,7 @@ export function HandheldDiscussion({
               ))}
             </ul>
           ) : <p className="hhp-empty">所有智能体均已参加。</p>}
+          <div className="hhp-dialog-actions"><button type="button" className="hhp-button" onClick={() => setInviting(false)}>关闭</button></div>
         </PortraitDialog>
       ) : null}
     </div>
@@ -593,7 +556,9 @@ export function HandheldBoard({ projectId, onTask }: { projectId: string; onTask
       <div className="hhp-project-board-intro">
         <h2>{context?.name ?? '项目'}</h2>
         <p className="hhp-muted">{tasks.length} 项任务</p>
-        {context?.source !== 'blank' && context?.path ? <p className="hhp-muted hhp-project-location">{context.path}</p> : null}
+        {context?.source !== 'blank' && context?.path ? <p className="hhp-muted hhp-project-location">
+          {context.source === 'clone' ? `Git 仓库地址 · ${context.repository ?? context.path}` : `文件夹路径 · ${context.path}`}
+        </p> : null}
       </div>
       <div className="hhp-project-filters" role="group" aria-label="按任务状态筛选">
         {TASK_FILTERS.map((status) => (

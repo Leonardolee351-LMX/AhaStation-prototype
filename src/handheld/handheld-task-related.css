@@ -1,0 +1,209 @@
+.hhp-task-related-section {
+  display: grid;
+  gap: var(--aha-space-8);
+  min-inline-size: 0;
+  padding-block-end: var(--aha-space-4);
+}
+
+.hhp-related-overview {
+  display: grid;
+  gap: var(--aha-space-12);
+}
+
+.hhp-related-overview-head,
+.hhp-related-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--aha-space-4) var(--aha-space-8);
+}
+
+.hhp-related-overview-head {
+  justify-content: space-between;
+}
+
+.hhp-related-overview h3 {
+  font-size: var(--aha-label-size);
+}
+
+.hhp-related-fields {
+  display: grid;
+  gap: var(--aha-space-4) var(--aha-space-8);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+
+.hhp-related-fields > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--aha-space-8);
+  min-inline-size: 0;
+  line-height: 1.5;
+  font-size: var(--aha-caption-size);
+}
+
+.hhp-related-fields dt,
+.hhp-related-goal h4 {
+  color: var(--hhp-muted);
+}
+
+.hhp-related-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.hhp-related-goal {
+  display: grid;
+  gap: var(--aha-space-4);
+  padding-block-start: var(--aha-space-8);
+  border-block-start: 1px solid var(--hhp-line);
+}
+
+.hhp-related-goal h4 {
+  margin-block-start: var(--aha-space-4);
+  font-size: var(--aha-caption-size);
+}
+
+.hhp-related-goal p {
+  font-size: var(--aha-label-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.hhp-related-goal .hhp-button {
+  justify-self: start;
+  margin-block-start: var(--aha-space-4);
+}
+
+.hhp-related-resources {
+  padding-block: 0;
+}
+
+.hhp-related-disclosure + .hhp-related-disclosure {
+  border-block-start: 1px solid var(--hhp-line);
+}
+
+.hhp-related-disclosure > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--aha-space-8);
+  min-block-size: var(--hhp-touch);
+  list-style: none;
+  cursor: pointer;
+  font-size: var(--aha-label-size);
+  font-weight: 650;
+}
+
+.hhp-related-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.hhp-related-disclosure[open] > summary > svg {
+  transform: rotate(180deg);
+}
+
+.hhp-related-disclosure small {
+  min-inline-size: 0;
+  color: var(--hhp-muted);
+  font-size: var(--aha-caption-size);
+  font-weight: 400;
+}
+
+.hhp-related-disclosure > summary > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: end;
+}
+
+.hhp-related-links {
+  display: grid;
+  gap: var(--aha-space-4);
+  list-style: none;
+  padding: 0 0 var(--aha-space-8);
+}
+
+.hhp-related-links .hhp-button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  min-inline-size: 0;
+  padding-inline: var(--aha-space-8);
+  gap: var(--aha-space-8);
+  text-align: start;
+}
+
+.hhp-related-links .hhp-button > span {
+  display: grid;
+  gap: var(--aha-space-4);
+  overflow-wrap: anywhere;
+}
+
+.hhp-related-empty,
+.hhp-related-device {
+  padding-block-end: var(--aha-space-8);
+}
+
+.hhp-related-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--aha-space-8);
+}
+
+.hhp-related-metric {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--aha-space-4);
+  font-size: var(--aha-caption-size);
+  color: var(--hhp-muted);
+}
+
+.hhp-related-metric meter {
+  appearance: none;
+  inline-size: 100%;
+  block-size: var(--aha-space-4);
+  border: 0;
+  border-radius: var(--aha-radius-pill);
+  background: var(--hhp-line);
+}
+
+.hhp-related-metric meter::-webkit-meter-bar {
+  block-size: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: var(--hhp-line);
+}
+
+.hhp-related-metric meter::-webkit-meter-optimum-value {
+  border-radius: inherit;
+  background: var(--hhp-primary);
+}
+
+.hhp-related-metric meter::-moz-meter-bar {
+  border-radius: inherit;
+  background: var(--hhp-primary);
+}
+
+.hhp-related-file {
+  display: grid;
+  gap: var(--aha-space-8);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.hhp-related-file pre {
+  max-block-size: 44dvh;
+  overflow: auto;
+  margin: 0;
+  padding: var(--aha-space-12);
+  border: 1px solid var(--hhp-line);
+  border-radius: var(--aha-radius-sm);
+  background: var(--hhp-canvas);
+  font: var(--aha-caption-size)/1.5 var(--aha-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

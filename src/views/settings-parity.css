@@ -1,0 +1,260 @@
+.aha-settings-parity {
+  max-width: 880px;
+  margin-inline: auto;
+}
+
+.aha-settings-parity h1 {
+  margin: 0 0 var(--aha-space-16);
+  font-family: var(--aha-title-family);
+  font-size: var(--aha-title-size);
+  line-height: var(--aha-title-leading);
+}
+
+.aha-settings-parity p {
+  margin-block: 0;
+}
+
+.aha-settings-accordions,
+.aha-settings-form,
+.aha-settings-list,
+.aha-settings-library {
+  display: grid;
+  gap: var(--aha-space-12);
+  min-width: 0;
+}
+
+.aha-settings-accordion {
+  border: 1px solid var(--aha-line-soft);
+  border-radius: var(--aha-radius-md);
+  background: var(--aha-card);
+  min-width: 0;
+}
+
+.aha-settings-accordion summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--aha-space-8);
+  padding: var(--aha-space-12) var(--aha-space-16);
+  min-height: var(--aha-space-48);
+  border-radius: var(--aha-radius-md);
+  list-style: none;
+  cursor: pointer;
+  color: var(--aha-ink);
+  font-size: var(--aha-label-size);
+  font-weight: 600;
+}
+
+.aha-settings-accordion summary::-webkit-details-marker {
+  display: none;
+}
+
+.aha-settings-accordion summary svg {
+  color: var(--aha-muted);
+}
+
+.aha-settings-accordion summary:hover {
+  background: var(--aha-canvas-tint);
+}
+
+.aha-settings-accordion[open] > summary {
+  border-bottom: 1px solid var(--aha-line-soft);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.aha-settings-accordion[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+
+.aha-settings-accordion-content {
+  padding: var(--aha-space-16);
+}
+
+.aha-setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  align-items: center;
+  gap: var(--aha-space-16);
+  min-height: var(--aha-space-40);
+  min-width: 0;
+}
+
+.aha-setting-label {
+  display: grid;
+  gap: var(--aha-space-4);
+  min-width: 0;
+}
+
+.aha-setting-label > :first-child {
+  font-size: var(--aha-label-size);
+  color: var(--aha-ink);
+}
+
+.aha-setting-label small {
+  font-size: var(--aha-caption-size);
+  color: var(--aha-muted);
+}
+
+.aha-settings-field-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--aha-space-8);
+  min-width: 0;
+}
+
+.aha-settings-field-actions .aha-input,
+.aha-setting-row > .aha-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.aha-settings-field-actions .aha-btn {
+  flex: 0 0 auto;
+}
+
+.aha-setting-row input[type='checkbox'] {
+  justify-self: start;
+  accent-color: var(--aha-color-primary);
+}
+
+.aha-settings-library-head,
+.aha-settings-actions,
+.aha-settings-agent-head {
+  display: flex;
+  align-items: center;
+  gap: var(--aha-space-8);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.aha-settings-library-head {
+  justify-content: space-between;
+  gap: var(--aha-space-12);
+}
+
+.aha-settings-library h3,
+.aha-settings-library h4,
+.aha-settings-library-head h3 {
+  margin: 0;
+  font-size: var(--aha-label-size);
+  font-weight: 600;
+}
+
+.aha-settings-agent-group h3 {
+  color: var(--aha-muted);
+  margin-block-end: var(--aha-space-8);
+}
+
+.aha-settings-parity .aha-agent-row {
+  align-items: start;
+  padding: var(--aha-space-12);
+  min-width: 0;
+}
+
+.aha-settings-parity .aha-agent-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.aha-settings-parity .aha-agent-actions {
+  flex-wrap: wrap;
+}
+
+.aha-settings-library > .aha-btn {
+  justify-self: start;
+}
+
+.aha-settings-host-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aha-settings-host {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--aha-space-8);
+  padding: var(--aha-space-12) 0;
+  border-bottom: 1px solid var(--aha-line-soft);
+  overflow-wrap: anywhere;
+}
+
+.aha-settings-host > svg {
+  color: var(--aha-muted);
+}
+
+@media (max-width: 600px) {
+  .aha-settings-parity .aha-agent-actions {
+    grid-column: 2 / -1;
+    justify-content: start;
+  }
+
+  .aha-setting-row:not(:has(input[type='checkbox'])) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--aha-space-8);
+  }
+}
+
+.aha-agent-methods {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--aha-space-8);
+  margin-bottom: var(--aha-space-12);
+}
+
+.aha-agent-runtime-fields,
+.aha-agent-capability-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--aha-space-12);
+}
+
+.aha-agent-capability-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.aha-agent-capabilities {
+  display: grid;
+  align-content: start;
+  gap: var(--aha-space-8);
+  padding: var(--aha-space-12);
+  border: 1px solid var(--aha-line-soft);
+  border-radius: var(--aha-radius-md);
+}
+
+.aha-agent-capabilities h3,
+.aha-agent-capabilities p {
+  margin: 0;
+}
+
+.aha-agent-capabilities h3 {
+  font-size: var(--aha-label-size);
+}
+
+.aha-agent-capabilities summary,
+.aha-agent-more summary {
+  cursor: pointer;
+  font-size: var(--aha-label-size);
+}
+
+.aha-agent-more[open] summary {
+  margin-bottom: var(--aha-space-8);
+}
+
+@media (max-width: 600px) {
+  .aha-settings-parity .aha-agent-row {
+    flex-wrap: wrap;
+  }
+
+  .aha-settings-parity .aha-agent-actions {
+    width: 100%;
+  }
+
+  .aha-agent-runtime-fields,
+  .aha-agent-capability-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

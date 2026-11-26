@@ -6,11 +6,6 @@
   padding: var(--aha-space-16) var(--hhp-gutter) var(--aha-space-24);
 }
 
-.hhp-project-tools {
-  display: flex;
-  justify-content: flex-end;
-}
-
 .hhp-project-list,
 .hhp-project-overview ul,
 .hhp-project-board-list,
@@ -44,14 +39,14 @@
 }
 
 .hhp-project-item-head {
-  grid-template-columns: minmax(0, 1fr) 44px;
+  grid-template-columns: minmax(0, 1fr) var(--hhp-touch);
   gap: var(--aha-space-4);
 }
 
 .hhp-project-title-link,
 .hhp-project-toggle,
 .hhp-project-task {
-  min-height: 44px;
+  min-height: var(--hhp-touch);
   color: var(--hhp-text);
   background: transparent;
   border: 0;

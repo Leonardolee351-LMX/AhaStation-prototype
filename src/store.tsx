@@ -39,6 +39,7 @@ import {
 import {
   closeTab as closeTabList,
   findDuplicate,
+  findProjectDiscussion,
   isPlausiblePath,
   isValidName,
   isValidRepo,
@@ -52,6 +53,7 @@ import {
   slugify,
   tabKey,
   uid,
+  uniqueOwners,
   upsertTab,
 } from './lib'
 import type {
@@ -82,6 +84,7 @@ import type {
   WorkflowEvent,
 } from './types'
 import { resolveSettingsSection } from './settings-sections'
+import { TASK_STATUS_LABEL } from './types'
 
 export type NewProjectFields = {
   source: ProjectSource
@@ -130,6 +133,7 @@ export type WorkspaceState = {
   projectPane: Record<string, ProjectPane>
   drafts: { host: string; tasks: Record<string, string>; discussions: Record<string, string> }
   voice: VoiceState | null
+  hostDiscussionSuggestion: { projectId?: string; topic: string } | null
   toast: string | null
   dialog: DialogState
   roomLayout: RoomLayout
@@ -157,14 +161,15 @@ export type Action =
   | { type: 'set-dialog'; dialog: DialogState }
   | { type: 'toast'; message: string | null }
   | { type: 'set-voice'; voice: VoiceState | null }
+  | { type: 'set-host-discussion-suggestion'; suggestion: WorkspaceState['hostDiscussionSuggestion'] }
   | { type: 'board-focus'; focus: BoardFocus }
-  | { type: 'send-message'; channelType: ChannelType; channelId: string; projectId?: string; text: string; authorId?: string; role?: ChatMessage['role'] }
-  | { type: 'host-reply'; text: string }
+  | { type: 'send-message'; channelType: ChannelType; channelId: string; projectId?: string; text: string; authorId?: string; role?: ChatMessage['role']; preserveDraft?: boolean }
+  | { type: 'host-reply'; text: string; projectId?: string }
   | { type: 'resolve-approval'; approvalId: string; decision: 'approved' | 'rejected'; optionId?: string }
   | { type: 'accept-delivery'; taskId: string; allow: boolean }
   | { type: 'resolve-proposal'; proposalId: string; decision: 'confirmed' | 'discarded' }
   | { type: 'add-proposal'; proposal: Proposal; note: string }
-  | { type: 'create-project'; project: Project; entry: EntryMode; topic?: string }
+  | { type: 'create-project'; project: Project; entry: EntryMode; topic?: string; openDesktop?: boolean }
   | { type: 'create-discussion'; discussion: Discussion; firstMessage?: string }
   | { type: 'mention'; discussionId: string; agentId: string }
   | { type: 'invite-agent'; discussionId: string; agentId: string }
@@ -192,6 +197,8 @@ export type Action =
   | { type: 'import-local-projects'; projects: Project[]; message?: string }
   | { type: 'finish-local-scan'; message?: string }
 
+export const AHA_HOME_TAB_KEY = 'host'
+const AHA_HOME_TAB: Tab = { key: AHA_HOME_TAB_KEY, kind: 'host', title: 'Aha 首页' }
 const ROOM_TAB: Tab = { key: 'room', kind: 'room', title: '项目室' }
 
 const COL_WIDTHS_KEY = 'aha-desktop-flow-col-widths'
@@ -258,12 +265,13 @@ const initialState: WorkspaceState = {
   devices: INITIAL_DEVICES,
   hosts: INITIAL_HOSTS,
   prefs: { ...INITIAL_PREFS, ...readStoredColWidths(), localScanDone: readLocalScanDone() },
-  tabs: [],
-  activeTabKey: null,
-  relatedOpen: true,
+  tabs: [AHA_HOME_TAB],
+  activeTabKey: AHA_HOME_TAB_KEY,
+  relatedOpen: false,
   projectPane: {},
   drafts: { host: '', tasks: {}, discussions: {} },
   voice: null,
+  hostDiscussionSuggestion: null,
   toast: null,
   dialog: null,
   roomLayout: 'all',
@@ -302,7 +310,8 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   switch (action.type) {
     case 'open-tab': {
       const tabs = upsertTab(state.tabs, action.tab)
-      const relatedOpen = action.expandRelated ? true : state.relatedOpen
+      const returningHome = action.tab.key === AHA_HOME_TAB_KEY && state.activeTabKey !== AHA_HOME_TAB_KEY
+      const relatedOpen = !returningHome && (Boolean(action.expandRelated) || state.relatedOpen)
       const leftVoice =
         state.voice &&
         ((state.voice.origin.channelType === 'discussion' && action.tab.kind !== 'discussion') ||
@@ -329,14 +338,20 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       }
     }
     case 'close-tab': {
+      if (action.key === AHA_HOME_TAB_KEY) return state
       const wasBound = state.voice && voiceBoundTab(state.voice) === action.key
       const { tabs, nextKey } = closeTabList(state.tabs, action.key)
-      return { ...state, tabs, activeTabKey: nextKey, voice: wasBound ? null : state.voice }
+      const activeTabKey = state.activeTabKey === action.key ? nextKey : state.activeTabKey
+      const returningHome = activeTabKey === AHA_HOME_TAB_KEY && state.activeTabKey !== AHA_HOME_TAB_KEY
+      const relatedOpen = !returningHome && (tabs.some((tab) => tab.key === activeTabKey && tab.kind === 'task') || state.relatedOpen)
+      return { ...state, tabs, activeTabKey, relatedOpen, voice: wasBound ? null : state.voice }
     }
     case 'select-tab': {
       const leavingBound =
         state.voice && voiceBoundTab(state.voice) === state.activeTabKey && state.activeTabKey !== action.key
-      return { ...state, activeTabKey: action.key, voice: leavingBound ? null : state.voice }
+      const returningHome = action.key === AHA_HOME_TAB_KEY && state.activeTabKey !== AHA_HOME_TAB_KEY
+      const relatedOpen = !returningHome && (state.tabs.some((tab) => tab.key === action.key && tab.kind === 'task') || state.relatedOpen)
+      return { ...state, activeTabKey: action.key, relatedOpen, voice: leavingBound ? null : state.voice }
     }
     case 'set-related':
       return { ...state, relatedOpen: action.open }
@@ -360,6 +375,8 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       return { ...state, toast: action.message }
     case 'set-voice':
       return { ...state, voice: action.voice }
+    case 'set-host-discussion-suggestion':
+      return { ...state, hostDiscussionSuggestion: action.suggestion }
     case 'board-focus':
       return { ...state, boardFocus: action.focus }
     case 'send-message': {
@@ -374,12 +391,10 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         createdAt: nowIso(),
       }
       const drafts = { ...state.drafts }
-      if (action.channelType === 'host' && message.authorId === YOU_ID) drafts.host = ''
-      if (action.channelType === 'task' && message.authorId === YOU_ID) {
-        drafts.tasks = { ...drafts.tasks, [action.channelId]: '' }
-      }
-      if (action.channelType === 'discussion' && message.authorId === YOU_ID) {
-        drafts.discussions = { ...drafts.discussions, [action.channelId]: '' }
+      if (message.authorId === YOU_ID && !action.preserveDraft) {
+        if (action.channelType === 'host') drafts.host = ''
+        if (action.channelType === 'task') drafts.tasks = { ...drafts.tasks, [action.channelId]: '' }
+        if (action.channelType === 'discussion') drafts.discussions = { ...drafts.discussions, [action.channelId]: '' }
       }
       const events =
         action.channelType === 'task' && message.authorId === YOU_ID
@@ -395,7 +410,9 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
               },
             ]
           : state.events
-      return { ...state, messages: [...state.messages, message], drafts, events, voice: null }
+      const voice = state.voice
+      const finishesVoice = message.authorId === YOU_ID && voice?.origin.channelType === action.channelType && voice.origin.channelId === action.channelId
+      return { ...state, messages: [...state.messages, message], drafts, events, voice: finishesVoice ? null : voice }
     }
     case 'host-reply':
       return {
@@ -406,6 +423,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
             id: uid('msg'),
             channelType: 'host',
             channelId: 'host',
+            projectId: action.projectId,
             authorId: HOST_ID,
             role: 'host',
             text: action.text,
@@ -418,10 +436,10 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       if (!approval || approval.status !== 'pending') {
         return { ...state, toast: '这条请求已经处理过了。', dialog: null }
       }
-      if (approval.options && action.decision === 'approved' && !action.optionId) {
+      const option = approval.options?.find((item) => item.id === action.optionId)
+      if (approval.options?.length && action.decision === 'approved' && !option) {
         return { ...state, dialog: { type: 'scheme', approvalId: approval.id } }
       }
-      const option = approval.options?.find((item) => item.id === action.optionId)
       const tasks = state.tasks.map((task) => {
         if (task.id !== approval.taskId) return task
         if (action.decision === 'approved' && approval.nextStatus) {
@@ -473,7 +491,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     }
     case 'accept-delivery': {
       const task = state.tasks.find((item) => item.id === action.taskId)
-      if (!task || task.status !== 'review') return state
+      if (!task || task.status !== 'review' || state.approvals.some((item) => item.taskId === task.id && item.status === 'pending')) return state
       const nextStatus: TaskStatus = action.allow ? 'done' : 'doing'
       const resultText = action.allow ? '已通过验收，任务完成。' : '已拒绝验收，任务回到进行中。'
       const tasks = state.tasks.map((item) =>
@@ -631,10 +649,14 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       return { ...state, tasks, proposals, discussions, messages, events, history, dialog: null, toast: text }
     }
     case 'create-project': {
+      const files = action.project.source === 'clone' && action.project.repository
+        ? [...state.files, { repositoryId: action.project.repository, path: 'README.md', content: `# ${action.project.name}\n\n克隆项目的只读示例文件。\n` }]
+        : state.files
+      if (action.openDesktop === false) return { ...state, projects: [action.project, ...state.projects], files }
       const projects = [...state.projects, action.project]
       if (action.entry === 'cli') {
         const tab = { key: tabKey('cli', action.project.id), kind: 'cli' as const, title: `${action.project.name} CLI`, projectId: action.project.id }
-        return { ...state, projects, dialog: null, tabs: upsertTab(state.tabs, tab), activeTabKey: tab.key, relatedOpen: true }
+        return { ...state, projects, files, dialog: null, tabs: upsertTab(state.tabs, tab), activeTabKey: tab.key, relatedOpen: true }
       }
       const discussion: Discussion = {
         id: uid('disc'),
@@ -688,6 +710,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       return {
         ...state,
         projects,
+        files,
         discussions: [...state.discussions, discussion],
         messages,
         dialog: null,
@@ -733,10 +756,8 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       )
       const discussion = discussions.find((item) => item.id === action.discussionId)
       const agent = findAgent(state, action.agentId)
-      if (!discussion || !agent) return { ...state, discussions }
-      if (state.messages.some((message) => message.channelId === discussion.id && message.authorId === agent.id && message.role === 'agent')) {
-        return { ...state, discussions }
-      }
+      if (!discussion?.participantIds.includes(action.agentId) || !agent) return state
+      const activeTask = state.tasks.find((item) => item.projectId === discussion.projectId && item.ownerAgentId === agent.id && item.status === 'doing')
       const messages: ChatMessage[] = [
         ...state.messages,
         {
@@ -746,7 +767,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           projectId: discussion.projectId,
           authorId: agent.id,
           role: 'agent',
-          text: `${agent.name}已听到点名。我会按当前讨论目标补充看法。`,
+          text: activeTask ? `我正在处理「${activeTask.name}」。${activeTask.latestUpdate || activeTask.goal}` : '我已收到讨论上下文，可以按需补充建议。',
           createdAt: nowIso(),
         },
       ]
@@ -970,7 +991,6 @@ type Api = {
   pendingOf: (projectId?: string) => Approval[]
   openRoom: () => void
   openHost: () => void
-  openHistory: () => void
   openSettings: (group?: string, inviteDiscussionId?: string | null) => void
   openBoard: (projectId: string, column?: TaskStatus) => void
   openCli: (projectId: string) => void
@@ -982,8 +1002,10 @@ type Api = {
   openPr: (taskId: string, filePath?: string) => void
   closeTab: (key: string) => void
   startVoice: (origin: VoiceState['origin'], target: VoiceState['target']) => void
-  sendText: (channelType: ChannelType, channelId: string, text: string, projectId?: string) => void
+  sendText: (channelType: ChannelType, channelId: string, text: string, projectId?: string, options?: { preserveDraft?: boolean }) => void
+  sendProjectDiscussionText: (projectId: string, text: string, options?: { preserveDraft?: boolean }) => void
   postHostProgress: (projectId?: string) => string
+  proposeDiscussionTask: (discussionId: string, request?: string) => void
   fileContent: (repositoryId: string, path: string) => string | undefined
 }
 
@@ -999,6 +1021,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const handheld = isHandheldView()
   const [state, reduceDispatch] = useReducer(reducer, initialState)
   const stateRef = useRef(state)
+  const pendingProjectDiscussions = useRef(new Map<string, Discussion>())
   const channelRef = useRef<BroadcastChannel | null>(null)
   const skipBroadcast = useRef(false)
   stateRef.current = state
@@ -1057,6 +1080,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     persistLocalScanDone(state.prefs.localScanDone)
   }, [state.prefs.localScanDone])
 
+  useEffect(() => {
+    for (const discussion of state.discussions) {
+      if (pendingProjectDiscussions.current.get(discussion.projectId)?.id === discussion.id) {
+        pendingProjectDiscussions.current.delete(discussion.projectId)
+      }
+    }
+  }, [state.discussions])
+
   const agent = useCallback((id: string) => findAgent(state, id), [state])
   const nameOf = useCallback((id: string) => agentName(state, id), [state])
   const project = useCallback((id?: string) => state.projects.find((item) => item.id === id), [state.projects])
@@ -1096,13 +1127,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   )
 
   const openRoom = useCallback(() => openTab(ROOM_TAB), [openTab])
-  const openHost = useCallback(() => openTab({ key: 'host', kind: 'host', title: 'Aha Host' }), [openTab])
-  const openHistory = useCallback(() => openTab({ key: 'history', kind: 'history', title: '历史讨论' }), [openTab])
+  const openHost = useCallback(() => openTab(AHA_HOME_TAB), [openTab])
   const openSettings = useCallback(
     (group?: string, inviteDiscussionId?: string | null) =>
       openTab(
         { key: 'settings', kind: 'settings', title: '设置' },
-        { settingsGroup: group ?? (inviteDiscussionId ? 'backends' : undefined), inviteDiscussionId },
+        { settingsGroup: group ?? (inviteDiscussionId ? 'agents' : 'providers'), inviteDiscussionId: inviteDiscussionId ?? null },
       ),
     [openTab],
   )
@@ -1147,36 +1177,54 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [openTab, state.discussions],
   )
 
-  const openOrStartProjectDiscussion = useCallback(
+  const getOrCreateProjectDiscussion = useCallback(
     (projectId: string, opts?: { taskId?: string; topic?: string }) => {
+      const current = stateRef.current
+      const projectItem = current.projects.find((item) => item.id === projectId)
+      if (!projectItem) return
       const existing = opts?.taskId
-        ? state.discussions.find((item) => item.projectId === projectId && item.taskId === opts.taskId)
-        : state.discussions.find((item) => item.projectId === projectId && !item.taskId)
+        ? current.discussions.find((item) => item.projectId === projectId && item.taskId === opts.taskId)
+        : findProjectDiscussion(current.discussions, projectId)
+          ?? pendingProjectDiscussions.current.get(projectId)
       if (existing) {
-        openDiscussion(existing.id)
-        return
+        if (opts?.topic) {
+          dispatch({ type: 'send-message', channelType: 'discussion', channelId: existing.id, projectId, text: opts.topic, preserveDraft: true })
+        }
+        return existing
       }
-      const projectItem = project(projectId)
-      const taskItem = opts?.taskId ? taskOf(opts.taskId) : undefined
+      const taskItem = opts?.taskId ? current.tasks.find((item) => item.id === opts.taskId) : undefined
+      const activeOwners = current.tasks
+        .filter((row) => row.projectId === projectId && (row.status === 'doing' || row.id === opts?.taskId))
+        .map((row) => row.ownerAgentId)
+      const projectAgents = opts?.taskId ? [] : [
+        ...uniqueOwners(current.tasks, projectId),
+        ...current.agents.filter((agent) => agent.projectId === projectId).map((agent) => agent.id),
+      ]
       const discussion: Discussion = {
         id: uid('disc'),
         projectId,
         taskId: opts?.taskId,
-        title: opts?.topic || (taskItem ? `讨论「${taskItem.name}」` : `${projectItem?.name ?? '项目'}讨论`),
+        title: opts?.topic || (taskItem ? `讨论「${taskItem.name}」` : `${projectItem.name}讨论`),
         goal: taskItem?.goal || opts?.topic || '',
         startedAt: nowIso(),
-        participantIds: [
-          YOU_ID,
-          HOST_ID,
-          ...state.tasks
-            .filter((row) => row.projectId === projectId && (row.status === 'doing' || row.id === opts?.taskId))
-            .map((row) => row.ownerAgentId),
-        ].filter((id, index, list) => list.indexOf(id) === index),
+        participantIds: [...new Set([YOU_ID, HOST_ID, ...activeOwners, ...projectAgents])],
         relatedTaskIds: opts?.taskId ? [opts.taskId] : [],
         invitedIds: [],
         mentionedIds: [],
       }
+      // Reuse the discussion if another send arrives before React commits the first one.
+      if (!opts?.taskId) pendingProjectDiscussions.current.set(projectId, discussion)
       dispatch({ type: 'create-discussion', discussion, firstMessage: opts?.topic })
+      return discussion
+    },
+    [dispatch],
+  )
+
+  const openOrStartProjectDiscussion = useCallback(
+    (projectId: string, opts?: { taskId?: string; topic?: string }) => {
+      dispatch({ type: 'set-host-discussion-suggestion', suggestion: null })
+      const discussion = getOrCreateProjectDiscussion(projectId, opts)
+      if (!discussion) return
       openTab({
         key: tabKey('discussion', discussion.id),
         kind: 'discussion',
@@ -1185,7 +1233,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         entityId: discussion.id,
       })
     },
-    [openDiscussion, openTab, project, state.discussions, state.tasks, taskOf],
+    [dispatch, getOrCreateProjectDiscussion, openTab],
   )
 
   const openTaskFiles = useCallback(
@@ -1274,43 +1322,127 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [state.approvals, state.projects, state.tasks],
   )
 
+  const proposeTaskForDiscussion = useCallback((discussion: Discussion, request: string) => {
+    const current = stateRef.current
+    const discussionId = discussion.id
+    if (current.proposals.some((item) => item.discussionId === discussionId && item.status === 'pending')) {
+      dispatch({ type: 'send-message', channelType: 'discussion', channelId: discussionId, projectId: discussion.projectId,
+        authorId: HOST_ID, role: 'host', text: '先处理对话里现有的任务提议，我们再继续。' })
+      return
+    }
+
+    const tasks = current.tasks.filter((item) => item.projectId === discussion.projectId)
+    const target = tasks.find((item) => request.includes(item.name))
+      ?? tasks.find((item) => item.id === discussion.taskId)
+      ?? tasks.find((item) => item.status === 'doing') ?? tasks[0]
+    const create = /(?:新建|创建)任务/.test(request) || !target
+    const brief = request.match(/(?:新建|创建)任务[，。；：:、\s]*(.*)/)?.[1]?.trim()
+    const owner = discussion.participantIds.find((id) => id !== HOST_ID && id !== YOU_ID) ?? HOST_ID
+    const proposal: Proposal = {
+      id: uid('prop'),
+      discussionId,
+      projectId: discussion.projectId,
+      taskId: create ? undefined : target?.id,
+      newTask: create,
+      draftName: create ? brief?.slice(0, 36) || '梳理首项交付' : undefined,
+      ownerAgentId: create ? owner : target.ownerAgentId,
+      oldGoal: create ? undefined : target.goal,
+      goal: create ? brief || '明确首项交付的目标并提交交付说明。' : `${target.goal} 补齐交付说明与验收结果。`,
+      acceptance: '交付说明完整，用户能够核对结果。',
+      status: 'pending',
+    }
+    dispatch({ type: 'add-proposal', proposal, note: '我整理了一项任务提议，请确认后派发。' })
+  }, [dispatch])
+
+  const proposeDiscussionTask = useCallback((discussionId: string, request = '') => {
+    const discussion = stateRef.current.discussions.find((item) => item.id === discussionId)
+    if (discussion) proposeTaskForDiscussion(discussion, request)
+  }, [proposeTaskForDiscussion])
+
+  const sendDiscussionText = useCallback((
+    message: { channelId: string; projectId?: string; text: string; preserveDraft?: boolean },
+    discussion: Discussion | undefined,
+  ) => {
+    const { channelId, projectId, text } = message
+    dispatch({ type: 'send-message', channelType: 'discussion', ...message })
+    const called = discussion?.participantIds.filter((id) => id !== HOST_ID && id !== YOU_ID)
+      .map((id) => findAgent(stateRef.current, id)).find((member) => member && (text.includes(`@${member.name}`)
+        || text.match(/@[a-z0-9-]+/gi)?.includes(`@${member.slug}`)
+        || (text.includes(member.name) && /发言|补充|汇报|说说/.test(text))))
+    if (called) {
+      dispatch({ type: 'mention', discussionId: channelId, agentId: called.id })
+      return
+    }
+    if (/提议|修改任务|调整任务|新建任务|创建任务/.test(text)) {
+      if (discussion) proposeTaskForDiscussion(discussion, text)
+      return
+    }
+    window.setTimeout(() => {
+      dispatch({
+        type: 'send-message',
+        channelType: 'discussion',
+        channelId,
+        projectId,
+        text: '我记下了。若要形成任务，可以让我整理一条修改提议。',
+        authorId: HOST_ID,
+        role: 'host',
+      })
+    }, 550)
+  }, [dispatch, proposeTaskForDiscussion])
+
+  const sendProjectDiscussionText = useCallback((projectId: string, text: string, options?: { preserveDraft?: boolean }) => {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    const discussion = getOrCreateProjectDiscussion(projectId)
+    if (!discussion) return
+    sendDiscussionText({ channelId: discussion.id, projectId, text: trimmed, preserveDraft: options?.preserveDraft }, discussion)
+  }, [getOrCreateProjectDiscussion, sendDiscussionText])
+
   const sendText = useCallback(
-    (channelType: ChannelType, channelId: string, text: string, projectId?: string) => {
+    (channelType: ChannelType, channelId: string, text: string, projectId?: string, options?: { preserveDraft?: boolean }) => {
       const trimmed = text.trim()
       if (!trimmed) return
-      dispatch({ type: 'send-message', channelType, channelId, projectId, text: trimmed })
+      if (channelType === 'discussion' && !channelId.startsWith('hh-agent-')) {
+        const discussion = stateRef.current.discussions.find((item) => item.id === channelId)
+        sendDiscussionText({ channelId, projectId, text: trimmed, preserveDraft: options?.preserveDraft }, discussion)
+        return
+      }
+      dispatch({ type: 'send-message', channelType, channelId, projectId, text: trimmed, preserveDraft: options?.preserveDraft })
       if (channelType === 'host') {
-        if (/^\/帮助/.test(trimmed)) {
-          window.setTimeout(() => {
-            dispatch({
-              type: 'host-reply',
-              text: '可以用 @ 点名智能体，# 引用项目或任务，/进展 汇总工作，/讨论 发起讨论，也可以点回形针附上文件。',
-            })
-          }, 400)
-          return
-        }
-        const wantsDiscussion = /发起讨论|开始讨论|开个讨论|讨论一下|^\/讨论/.test(trimmed)
-        const wantsProgress = /进展|怎么样|卡在|进度|现在怎样|汇总|^\/进展/.test(trimmed)
+        dispatch({ type: 'set-host-discussion-suggestion', suggestion: null })
+        const wantsDiscussion = /(?:发起|开始|新建).{0,20}(?:讨论|会议)|开个(?:讨论|会)|开会讨论/.test(trimmed)
+          && !/什么意思|是什么意思|吗[？?]?$/.test(trimmed)
+        const named = state.projects.filter(
+          (item) => trimmed.includes(item.name) || item.aliases?.some((alias) => trimmed.includes(alias)),
+        )
+        const allProjects = /全部项目|所有项目|跨项目/.test(trimmed)
+        const projectContext = named.length === 1 ? named[0].id : allProjects || named.length > 1 ? undefined : projectId
         window.setTimeout(() => {
           if (wantsDiscussion) {
+            if (projectContext) {
+              dispatch({ type: 'host-reply', projectId, text: '我已打开对应的项目讨论，并把你的话题带过去了。' })
+              openOrStartProjectDiscussion(projectContext, { topic: trimmed })
+              return
+            }
             dispatch({
               type: 'host-reply',
-              text: '可以。若目标项目已经明确，我会带你进入该项目讨论；如果还不能确定，请先选择一个项目。',
+              projectId,
+              text: '请选择要讨论的项目。我会把这句话带入讨论。',
             })
             dispatch({ type: 'set-dialog', dialog: { type: 'project-picker', topic: trimmed } })
             return
           }
-          const named = state.projects.find(
-            (item) => trimmed.includes(item.name) || item.aliases?.some((alias) => trimmed.includes(alias)),
-          )
-          dispatch({ type: 'host-reply', text: postHostProgress(named?.id) })
-        }, wantsProgress || wantsDiscussion ? 500 : 600)
-        if (!wantsDiscussion && !wantsProgress) {
-          // still reply with a short acknowledgement plus progress if it looks like a question
-          return
-        }
+          if (/创建任务|新建任务|修改任务|调整任务|调整.{0,16}目标|补充验收/.test(trimmed)) {
+            dispatch({ type: 'set-host-discussion-suggestion', suggestion: { projectId: projectContext, topic: trimmed } })
+            dispatch({ type: 'host-reply', projectId, text: '我记下了这项调整。进入项目讨论后，我会整理任务提议，等你确认再派发。' })
+            return
+          }
+          dispatch({ type: 'host-reply', projectId, text: /讨论|会议/.test(trimmed)
+            ? '你明确发起讨论后，我再为你组织讨论。' : postHostProgress(projectContext) })
+        }, 550)
+        return
       }
-      if (channelType === 'discussion' && channelId.startsWith('hh-agent-')) {
+      if (channelType === 'discussion') {
         const agentId = channelId.slice('hh-agent-'.length)
         const mateName = nameOf(agentId)
         const owned = state.tasks.filter((task) => task.ownerAgentId === agentId && task.status !== 'done')
@@ -1340,35 +1472,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             role: 'agent',
           })
         }, 550)
-      } else if (channelType === 'discussion') {
-        window.setTimeout(() => {
-          dispatch({
-            type: 'send-message',
-            channelType: 'discussion',
-            channelId,
-            projectId,
-            text: '我记下了。若要形成任务，可以让我整理一条修改提议。',
-            authorId: HOST_ID,
-            role: 'host',
-          })
-        }, 550)
       }
       if (channelType === 'task') {
         const item = taskOf(channelId)
+        const pending = state.approvals.find((approval) => approval.taskId === channelId && approval.status === 'pending')
+        let reply = '收到，我会按这条反馈调整下一步，并在这里回报进展。'
+        if (pending && /批准|审批|授权|通过验收/.test(trimmed)) reply = `已收到。请在会话中的「${pending.title}」卡片上确认。`
+        else if (item && /进度|进展|做到哪|状态|汇报/.test(trimmed)) {
+          reply = `当前状态为${TASK_STATUS_LABEL[item.status]}。${item.latestUpdate}${pending ? `当前在等「${pending.title}」。` : ''}`
+        } else if (item?.status === 'done') reply = '当前任务已完成。我会把反馈留在本次会话中。'
+        else if (/暂停|先停|暂缓/.test(trimmed)) reply = '已记录暂停请求，等你确认下一步安排。'
+        else if (pending) reply = `已收到反馈。「${pending.title}」处理后，我会继续。`
         window.setTimeout(() => {
           dispatch({
             type: 'send-message',
             channelType: 'task',
             channelId,
             projectId,
-            text: `我是${nameOf(item?.ownerAgentId ?? HOST_ID)}，已收到你的说明，会按当前目标继续。`,
+            text: reply,
             authorId: item?.ownerAgentId ?? HOST_ID,
             role: item?.ownerAgentId === HOST_ID ? 'host' : 'agent',
           })
         }, 550)
       }
     },
-    [nameOf, postHostProgress, state.approvals, state.projects, state.tasks, taskOf],
+    [dispatch, nameOf, openOrStartProjectDiscussion, postHostProgress, sendDiscussionText, state, taskOf],
   )
 
   const fileContent = useCallback(
@@ -1393,7 +1521,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       pendingOf,
       openRoom,
       openHost,
-      openHistory,
       openSettings,
       openBoard,
       openCli,
@@ -1406,7 +1533,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       closeTab,
       startVoice,
       sendText,
+      sendProjectDiscussionText,
       postHostProgress,
+      proposeDiscussionTask,
       fileContent,
     }),
     [
@@ -1418,7 +1547,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       openBoard,
       openCli,
       openDiscussion,
-      openHistory,
       openHost,
       openOrStartProjectDiscussion,
       openPr,
@@ -1429,8 +1557,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       openTaskFiles,
       pendingOf,
       postHostProgress,
+      proposeDiscussionTask,
       project,
       scope,
+      sendProjectDiscussionText,
       sendText,
       startVoice,
       state,
@@ -1462,7 +1592,16 @@ export function validateNewProject(fields: NewProjectFields, projects: Project[]
   if (fields.source === 'clone') {
     if (!fields.repository.trim()) return { field: 'repository', message: '请填写仓库地址。' }
     if (fields.repository.trim().length > 240) return { field: 'repository', message: '仓库地址最多 240 个字符。' }
-    if (!isValidRepo(fields.repository)) return { field: 'repository', message: '请使用 owner/repo、HTTP(S) 或 SSH 地址。' }
+    const input = fields.repository.trim()
+    const sshPath = input.match(/^git@[\w.-]+:(.+)$/)?.[1]
+    const url = URL.canParse(input) ? new URL(input) : null
+    const repoPath = sshPath ?? url?.pathname ?? input
+    const parts = repoPath.replace(/^\/+|\/+$/g, '').split('/')
+    const hasCredentials = url && (url.password || (url.username && !(url.protocol === 'ssh:' && url.username === 'git')))
+    if (!isValidRepo(input) || /[?#\s]/.test(input) || hasCredentials ||
+      parts.length < 2 || parts.some((part) => !/^[\w.-]+$/.test(part) || part === '.' || part === '..')) {
+      return { field: 'repository', message: '请输入有效仓库地址或 owner/repo，地址不能包含凭据、查询参数或片段。' }
+    }
     const name = repoProjectName(fields.repository)
     const path = joinPath('~/Projects', name)
     const duplicate = findDuplicate(projects, { name, path, repository: sanitizeRepo(fields.repository) })
@@ -1470,9 +1609,10 @@ export function validateNewProject(fields: NewProjectFields, projects: Project[]
   }
   if (fields.source === 'blank') {
     if (!fields.name.trim()) return { field: 'name', message: '请填写项目名称。' }
-    if (!isValidName(fields.name)) return { field: 'name', message: '名称最多 36 个字符，且不能包含目录保留符号。' }
+    if (!isValidName(fields.name) || /^\.{1,2}$/.test(fields.name.trim())) return { field: 'name', message: '名称最多 36 个字符，且不能包含目录保留符号。' }
     if (fields.location && fields.location.length > 200) return { field: 'location', message: '位置最多 200 个字符。' }
-    const path = joinPath(fields.location || '~/Projects', fields.name.trim())
+    if (fields.location.trim() && !isPlausiblePath(fields.location)) return { field: 'location', message: '请输入完整存放路径，例如 ~/Projects。' }
+    const path = joinPath(fields.location.trim() || '~/Projects', fields.name.trim())
     const duplicate = findDuplicate(projects, { name: fields.name, path })
     if (duplicate) return { field: 'name', message: duplicate }
   }
@@ -1507,7 +1647,7 @@ export function buildProject(fields: NewProjectFields): Project {
     id: uid('proj'),
     name,
     source: 'blank',
-    path: joinPath(fields.location || '~/Projects', name),
+    path: joinPath(fields.location.trim() || '~/Projects', name),
     updatedAt: nowIso(),
   }
 }

@@ -134,35 +134,36 @@ export function Dialog({
 }) {
   const titleId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
-  const lastFocus = useRef<HTMLElement | null>(null)
+  const closeRef = useRef(onClose)
 
   useEffect(() => {
-    if (!open) return
-    lastFocus.current = document.activeElement as HTMLElement | null
+    closeRef.current = onClose
+  }, [onClose])
+
+  useEffect(() => {
     const panel = panelRef.current
-    const focusable = panel?.querySelector<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    )
-    focusable?.focus()
+    if (!open || !panel) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const controls = () => [...panel.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]')]
+      .filter((node) => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length)
+    const initialControl = controls()[0] ?? panel
+    initialControl.focus({ preventScroll: true })
 
     const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing) return
       if (event.key === 'Escape') {
         event.preventDefault()
-        onClose()
+        closeRef.current()
       }
-      if (event.key !== 'Tab' || !panel) return
-      const nodes = [
-        ...panel.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        ),
-      ].filter((node) => !node.hasAttribute('disabled'))
-      if (nodes.length === 0) return
-      const first = nodes[0]
-      const last = nodes[nodes.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
+      if (event.key !== 'Tab') return
+      const nodes = controls()
+      const first = nodes[0] ?? panel
+      const last = nodes[nodes.length - 1] ?? panel
+      const outside = !panel.contains(document.activeElement) || document.activeElement === panel
+      if (event.shiftKey && (document.activeElement === first || outside)) {
         event.preventDefault()
         last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (document.activeElement === last || outside)) {
         event.preventDefault()
         first.focus()
       }
@@ -170,9 +171,9 @@ export function Dialog({
     document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('keydown', onKey)
-      lastFocus.current?.focus()
+      if (opener?.isConnected) opener.focus({ preventScroll: true })
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 
@@ -183,6 +184,7 @@ export function Dialog({
         className={`aha-dialog aha-dialog--${width}`}
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
         aria-labelledby={titleId}
         onClick={(event) => event.stopPropagation()}
       >

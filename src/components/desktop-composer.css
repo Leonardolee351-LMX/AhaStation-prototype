@@ -1,0 +1,52 @@
+.aha-external-desktop .aha-demo-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--aha-space-8);
+  padding: var(--aha-space-8) var(--aha-space-12);
+  border: 1px solid var(--aha-line-soft);
+  border-radius: var(--aha-radius-md);
+  background: var(--aha-card);
+}
+
+.aha-external-desktop .aha-demo-composer textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: center;
+}
+
+.aha-external-desktop .aha-demo-composer .aha-composer-actions {
+  flex: 0 0 auto;
+}
+
+.aha-external-desktop.is-compact .aha-session > .aha-voice {
+  position: sticky;
+  bottom: 0;
+}
+
+.aha-external-desktop .aha-discussion-participants {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--aha-space-8);
+  margin-block-start: var(--aha-space-8);
+}
+
+.aha-external-desktop .aha-workflow-title {
+  margin: 0 0 var(--aha-space-12);
+  font-family: var(--aha-title-family);
+  font-size: var(--aha-title-size);
+  color: var(--aha-text-title);
+}
+
+.aha-external-desktop .aha-workflow-log .aha-decision-actions {
+  display: flex;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: var(--aha-space-8);
+}
+
+.aha-external-desktop .aha-project-source {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--aha-space-12);
+}

@@ -1,4 +1,4 @@
-import { IconPlus } from '../icons'
+import { IconChevronRight, IconPlus } from '../icons'
 import { ATTENTION_LABEL, attentionItems, countByStatus, formatWait, uniqueOwners } from '../lib'
 import { useWorkspace } from '../store'
 import type { Project, TaskStatus } from '../types'
@@ -18,24 +18,17 @@ export function ProjectRoom() {
   return (
     <section className="aha-page aha-roomview">
       <header className="aha-view-head">
-        <ViewTitle kind="room" kicker="工作区首页" title="项目室">
-          <p className="aha-lead">
-            当前共 {visible.length} 个项目，共 {totalTasks} 项任务。点击项目进入任务面板，关注卡可直达任务会话。
-          </p>
+        <ViewTitle kind="room" title="项目室">
+          <p className="aha-lead">{visible.length} 个项目 · {totalTasks} 项任务</p>
         </ViewTitle>
         <div className="aha-view-actions">
-          <Button variant="secondary" onClick={() => dispatch({ type: 'set-dialog', dialog: { type: 'local-scan', mode: 'scan' } })}>
-            扫描本地工程
-          </Button>
-          <Button variant="secondary" onClick={() => dispatch({ type: 'set-dialog', dialog: { type: 'local-scan', mode: 'cite' } })}>
-            引用文件夹
-          </Button>
           <Button variant="primary" onClick={() => dispatch({ type: 'set-dialog', dialog: { type: 'new-project' } })}>
             <IconPlus size={16} />
             新建项目
           </Button>
         </div>
       </header>
+      {visible.length === 0 ? <p className="aha-empty">还没有项目，可以新建一个项目。</p> : null}
       <div className={`aha-room-grid ${layoutClass}`}>
         {visible.map((project) => (
           <ProjectCard
@@ -59,10 +52,10 @@ export function ProjectRoom() {
 }
 
 function projectPace(pendingCount: number, reviewCount: number, busy: boolean) {
-  if (pendingCount) return { label: `${pendingCount} 项待核对`, tone: 'pending' as const }
+  if (pendingCount) return { label: `${pendingCount} 项待审批`, tone: 'pending' as const }
   if (reviewCount) return { label: `${reviewCount} 项待验收`, tone: 'review' as const }
-  if (busy) return { label: '忙碌', tone: 'busy' as const }
-  return { label: '空闲', tone: 'idle' as const }
+  if (busy) return { label: '进行中', tone: 'busy' as const }
+  return { label: '暂无待办', tone: 'idle' as const }
 }
 
 function ProjectCard({
@@ -87,45 +80,50 @@ function ProjectCard({
   reviewCount: number
 }) {
   const pace = projectPace(pendingCount, reviewCount, busy)
-  const { state } = useWorkspace()
+  const { state, agentName, pendingOf } = useWorkspace()
+  const pendingTaskIds = new Set(pendingOf(project.id).map((item) => item.taskId))
   const counts = countByStatus(state.tasks, project.id)
   const taskCount = Object.values(counts).reduce((a, b) => a + b, 0)
   const limit = compact ? 1 : 2
-  const items = attentionItems(project.id, state.tasks, state.approvals, limit)
+  const attention = attentionItems(project.id, state.tasks, state.approvals, limit)
+  const items = attention.filter((item) => item.kind === attention[0]?.kind)
 
   return (
     <article className="aha-project-card">
-      <button type="button" className="aha-project-entry" onClick={onOpen}>
+      <button type="button" className="aha-project-entry" onClick={onOpen} aria-label={`进入${project.name}任务面板`}>
         <div className="aha-project-entry-head">
           <div className="aha-project-entry-title">
             <SurfaceLogo kind="project" size={32} />
             <div className="aha-project-entry-copy">
               <h2>{project.name}</h2>
-              <p className="aha-muted">{project.path}</p>
+              <p className="aha-muted" title={project.path}>{project.path}</p>
             </div>
           </div>
-          {agents.length ? <AvatarStack agents={agents} /> : null}
-        </div>
-        <div className="aha-project-meta">
-          <span>{taskCount} 项任务</span>
-          <span className={`aha-project-pace is-${pace.tone}`}>{pace.label}</span>
+          <span className="aha-desktop-project-arrow">进入项目 <IconChevronRight size={16} /></span>
         </div>
       </button>
+      <div className="aha-project-meta">
+        <span>{taskCount} 项任务</span>
+        <div className="aha-desktop-project-agents">
+          {agents.length ? <AvatarStack agents={agents} /> : null}
+          <span>{agents.length} 个智能体</span>
+        </div>
+      </div>
       {compact ? (
         <ul className="aha-status-counts">
           {TASK_STATUS_ORDER.map((status) => (
             <li key={status}>
-              <button type="button" onClick={() => onColumn(status)}>
-                <span>{TASK_STATUS_LABEL[status]}</span>
-                <strong>{counts[status]}</strong>
-              </button>
+              <span>{TASK_STATUS_LABEL[status]}</span>
+              <strong>{counts[status]}</strong>
             </li>
           ))}
         </ul>
       ) : (
         <div className="aha-stacks">
           {TASK_STATUS_ORDER.map((status) => {
-            const stack = state.tasks.filter((task) => task.projectId === project.id && task.status === status)
+            const stack = state.tasks
+              .filter((task) => task.projectId === project.id && task.status === status)
+              .sort((a, b) => Number(pendingTaskIds.has(b.id)) - Number(pendingTaskIds.has(a.id)))
             return (
               <div key={status} className="aha-stack">
                 <button type="button" className="aha-stack-head" onClick={() => onColumn(status)}>
@@ -134,10 +132,12 @@ function ProjectCard({
                 </button>
                 {stack[0] ? (
                   <button type="button" className="aha-stack-card" onClick={() => onTask(stack[0].id)}>
-                    {stack[0].name}
+                    <strong>{stack[0].name}</strong>
+                    {pendingTaskIds.has(stack[0].id) ? <Badge tone="warning">待审批</Badge> : null}
+                    <span className="aha-muted">{agentName(stack[0].ownerAgentId)}</span>
                   </button>
                 ) : (
-                  <p className="aha-stack-empty">无</p>
+                  <p className="aha-stack-empty">暂无任务</p>
                 )}
               </div>
             )
@@ -145,27 +145,23 @@ function ProjectCard({
         </div>
       )}
       <div className="aha-attention-list">
-        {items.length === 0 ? <p className={`aha-project-pace is-${pace.tone}`}>{pace.label}</p> : null}
+        <h3 className={`aha-desktop-attention-label aha-project-pace is-${pace.tone}`}>{pace.label}</h3>
         {items.map((item) => (
           <article
-            key={`${item.kind}-${item.task.id}`}
+            key={item.approval?.id ?? `${item.kind}-${item.task.id}`}
             className={`aha-attention${item.kind === 'approval' ? ' is-pending' : ''}`}
           >
-            <button type="button" className="aha-attention-main" onClick={() => onTask(item.task.id)}>
+            <button type="button" className="aha-attention-main" onClick={() => onTask(item.task.id)} aria-label={`查看任务：${item.task.name}`}>
               <div className="aha-attention-top">
                 <Badge tone={item.kind === 'approval' ? 'warning' : item.kind === 'review' ? 'success' : 'soft'}>
-                  {ATTENTION_LABEL[item.kind]}
+                  {item.approval?.blocked ? '阻塞' : ATTENTION_LABEL[item.kind]}
                 </Badge>
                 {item.approval ? <span>{formatWait(item.approval.requestedAt)}</span> : null}
               </div>
               <h3>{item.task.name}</h3>
               <p>{item.approval?.title ?? item.task.latestUpdate}</p>
+              <span className="aha-attention-foot">查看任务 <IconChevronRight size={14} /></span>
             </button>
-            <div className="aha-attention-foot">
-              <Button size="sm" variant="ghost" onClick={() => onTask(item.task.id)}>
-                查看任务
-              </Button>
-            </div>
           </article>
         ))}
       </div>

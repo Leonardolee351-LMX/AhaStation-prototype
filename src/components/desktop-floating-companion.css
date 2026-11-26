@@ -1,0 +1,187 @@
+.aha-desktop-floating-companion {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: var(--aha-space-12);
+  inline-size: min(22rem, calc(100% - var(--aha-space-16)));
+  max-block-size: calc(100% - var(--aha-space-16));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--aha-space-12);
+  border: 1px solid var(--aha-line-soft);
+  border-radius: var(--aha-radius-lg);
+  background: var(--aha-card);
+  box-shadow: var(--aha-elev-overlay);
+  transition: box-shadow var(--aha-duration-fast) var(--aha-ease-standard);
+}
+
+.aha-desktop-floating-companion[data-dragging] {
+  box-shadow: var(--aha-elev-drag);
+}
+
+.aha-floating-head,
+.aha-floating-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--aha-space-8);
+  min-inline-size: 0;
+}
+
+.aha-floating-identity {
+  position: relative;
+  flex: 1 1 auto;
+  align-self: stretch;
+}
+
+.aha-floating-avatar,
+.aha-floating-history-button,
+.aha-floating-send {
+  flex: 0 0 auto;
+}
+
+.aha-floating-avatar .aha-companion-field {
+  border-radius: var(--aha-radius-pill);
+  box-shadow: none;
+}
+
+.aha-floating-title {
+  display: grid;
+  gap: var(--aha-space-4);
+  min-inline-size: 0;
+}
+
+.aha-floating-title strong {
+  color: var(--aha-text-title);
+  font: var(--aha-title-weight) var(--aha-title-size)/var(--aha-title-leading) var(--aha-title-family);
+}
+
+.aha-floating-title span {
+  overflow: hidden;
+  color: var(--aha-text-label);
+  font-size: var(--aha-caption-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aha-floating-handle {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--aha-radius-sm);
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.aha-desktop-floating-companion[data-dragging] .aha-floating-handle {
+  cursor: grabbing;
+}
+
+.aha-floating-history-button[aria-expanded='true'] {
+  background: var(--aha-color-primary-soft);
+  color: var(--aha-color-primary-hover);
+}
+
+.aha-floating-summary {
+  margin: 0;
+  padding: var(--aha-space-8) var(--aha-space-12);
+  border-radius: var(--aha-radius-sm);
+  background: var(--aha-color-primary-soft);
+  color: var(--aha-text-body);
+  overflow-wrap: anywhere;
+}
+
+.aha-floating-log {
+  min-block-size: 0;
+  max-block-size: min(17rem, 42vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--aha-space-8);
+  border: 1px solid var(--aha-line-soft);
+  border-radius: var(--aha-radius-md);
+  background: var(--aha-canvas);
+}
+
+.aha-floating-log article {
+  display: grid;
+  gap: var(--aha-space-4);
+  margin-inline-end: var(--aha-space-12);
+  padding: var(--aha-space-8) var(--aha-space-12);
+  border-radius: var(--aha-radius-sm);
+  background: var(--aha-card);
+}
+
+.aha-floating-log article + article {
+  margin-block-start: var(--aha-space-8);
+}
+
+.aha-floating-log article.is-you {
+  margin-inline: var(--aha-space-12) 0;
+  background: var(--aha-color-primary-soft);
+}
+
+.aha-floating-message-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--aha-space-4) var(--aha-space-8);
+  color: var(--aha-text-label);
+  font-size: var(--aha-caption-size);
+}
+
+.aha-floating-log p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.aha-floating-log .aha-floating-empty {
+  padding: var(--aha-space-4);
+  color: var(--aha-text-label);
+}
+
+.aha-floating-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--aha-space-8);
+  padding: var(--aha-space-4) var(--aha-space-4) var(--aha-space-4) var(--aha-space-12);
+  border: 1px solid var(--aha-line-soft);
+  border-radius: var(--aha-radius-pill);
+  background: var(--aha-card);
+}
+
+.aha-floating-composer:focus-within {
+  border-color: var(--aha-color-primary);
+}
+
+.aha-floating-composer textarea {
+  flex: 1 1 auto;
+  align-self: center;
+  min-inline-size: 0;
+  max-block-size: var(--aha-space-64);
+  padding: var(--aha-space-4) 0;
+  border: 0;
+  background: transparent;
+  color: var(--aha-text-body);
+  font: inherit;
+  resize: none;
+  field-sizing: content;
+}
+
+.aha-floating-composer textarea:focus-visible {
+  outline: none;
+}
+
+.aha-floating-composer textarea::placeholder {
+  color: var(--aha-text-label);
+}
+
+.aha-floating-composer .aha-floating-send {
+  border-radius: var(--aha-radius-pill);
+}

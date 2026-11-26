@@ -219,7 +219,7 @@ export function HandheldScreen() {
           onVoice={startHostVoice}
         />
       ) : <HandheldPortrait />}
-      <WorkspaceDialogs />
+      {shownShared && <WorkspaceDialogs />}
       <Toast message={state.toast} />
     </div>
   )

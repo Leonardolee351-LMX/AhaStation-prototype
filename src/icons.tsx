@@ -97,6 +97,14 @@ export function IconLayout(props: IconProps) {
   )
 }
 
+export function IconExpand(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M14 4h6v6m0-6-6 6M10 20H4v-6m0 6 6-6" />
+    </Icon>
+  )
+}
+
 export function IconNote(props: IconProps) {
   return (
     <Icon {...props}>

@@ -1,48 +1,30 @@
-import { useEffect, useRef, useState } from 'react'
-import { IconChevronDown, IconCode, IconLink } from '../icons'
-import { formatTime } from '../lib'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { useWorkspace } from '../store'
-import { TASK_STATUS_LABEL, type Approval, type ChatMessage, type DiffFile, type PullRequest, type Task, type WorkflowEvent } from '../types'
+import { Avatar } from '../ui'
+import { TASK_STATUS_LABEL, type ChatMessage, type DiffFile, type PullRequest, type Task } from '../types'
 import {
   PortraitApproval,
-  PortraitComposer,
   PortraitDialog,
   PortraitMessage,
-  taskProgress,
 } from './PortraitUI'
+import { HandheldTaskRelated } from './HandheldTaskRelated'
+import { PortraitAssistantHeader, PortraitConversation, PortraitReply, type StreamingReply } from './PortraitConversation'
 import './handheld-task.css'
 
 type TaskProps = {
   taskId: string
   onShowApproval: (id: string) => void
-  onVoice: () => void
-  draft: string
-  onDraftChange: (value: string) => void
+  active: boolean
+  onDiscuss: (task: Task) => void
+  captureState?: string
+  voicePreview?: ReactNode
+  reply: StreamingReply | null
 }
-
-type TaskEntry =
-  | { type: 'message'; id: string; time: string; message: ChatMessage }
-  | { type: 'approval'; id: string; time: string; approval: Approval }
-  | { type: 'delivery'; id: string; time: string; event: WorkflowEvent }
-
-type TaskLayer = { type: 'related' } | { type: 'diff'; pr: PullRequest }
 
 function taskPullRequests(task: Task, pullRequests: PullRequest[]) {
   return pullRequests.filter((pr) => pr.taskId === task.id || (
     pr.projectId === task.projectId && pr.repositoryId === task.repositoryId && task.pullRequests?.includes(pr.number)
   ))
-}
-
-function PullRequestLinks({ pullRequests, onOpen }: { pullRequests: PullRequest[]; onOpen: (pr: PullRequest) => void }) {
-  return (
-    <div className="hhp-task-pr-links">
-      {pullRequests.map((pr) => (
-        <button className="hhp-button is-quiet" type="button" key={`${pr.repositoryId}#${pr.number}`} onClick={() => onOpen(pr)}>
-          <IconCode size={16} /> 查看 PR #{pr.number}
-        </button>
-      ))}
-    </div>
-  )
 }
 
 function TaskDiffCode({ file, side }: { file: DiffFile; side: 'before' | 'after' }) {
@@ -74,12 +56,10 @@ function TaskDiff({ pr }: { pr: PullRequest }) {
     <div className="hhp-task-diff">
       <p className="hhp-task-diff-path">{pr.headRef} → {pr.baseRef} · 只读</p>
       {pr.files.length > 1 ? (
-        <label className="hhp-task-diff-file">
-          <span>变更文件</span>
-          <select value={fileIndex} onChange={(event) => setFileIndex(Number(event.currentTarget.value))}>
-            {pr.files.map((item, index) => <option key={`${pr.repositoryId}#${pr.number}:${index}`} value={index}>{item.path}</option>)}
-          </select>
-        </label>
+        <div className="hhp-task-diff-files" role="group" aria-label="变更文件">
+          {pr.files.map((item, index) => <button type="button" className="hhp-button" key={`${pr.repositoryId}#${pr.number}:${index}`}
+            aria-pressed={fileIndex === index} onClick={() => setFileIndex(index)}>{item.path}</button>)}
+        </div>
       ) : file ? <p className="hhp-task-diff-path">{file.path}</p> : null}
       {file ? (
         <div className="hhp-task-diff-versions">
@@ -91,148 +71,95 @@ function TaskDiff({ pr }: { pr: PullRequest }) {
   )
 }
 
-export function HandheldTask({ taskId, onShowApproval, onVoice, draft, onDraftChange }: TaskProps) {
-  const { state, dispatch, task, project, agentName, sendText } = useWorkspace()
+export function HandheldTask({ taskId, onShowApproval, active, onDiscuss, captureState, voicePreview, reply }: TaskProps) {
+  const workspace = useWorkspace()
+  const { state, dispatch, task, project, agent, agentName, pendingOf } = workspace
   const item = task(taskId)
-  const [layer, setLayer] = useState<TaskLayer | null>(null)
-  const lastItem = useRef<HTMLDivElement>(null)
-  const messages = state.messages.filter((message) => message.channelType === 'task' && message.channelId === taskId)
-  const newestMessageId = messages.at(-1)?.id
-  const previousMessageId = useRef(newestMessageId)
-
-  useEffect(() => {
-    const anchor = lastItem.current
-    if (anchor && newestMessageId && newestMessageId !== previousMessageId.current && !anchor.closest('[hidden]')) {
-      anchor.scrollIntoView({ block: 'nearest' })
-    }
-    previousMessageId.current = newestMessageId
-  }, [newestMessageId])
+  const [selectedPr, setSelectedPr] = useState<PullRequest | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const conversationId = useId()
+  const approvalsRef = useRef<HTMLElement>(null)
 
   if (!item) return <p className="hhp-empty">此任务暂不可用。</p>
 
-  const approvals = state.approvals.filter((approval) => approval.taskId === item.id)
-  const pending = approvals.filter((approval) => approval.status === 'pending')
+  const pending = pendingOf(item.projectId).filter((approval) => approval.taskId === item.id)
   const blocked = pending.some((approval) => approval.blocked)
   const events = state.events.filter((event) => event.taskId === item.id)
-  const workflow = events.filter(({ type }) => type === 'assign' || type === 'step' || type === 'report').sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt))
-  const delivery = events.filter((event) => event.type === 'acceptance' && !event.approvalId)
   const pullRequests = taskPullRequests(item, state.prs)
   const canReview = item.status === 'review' && pending.length === 0
-  const progress = taskProgress(item, events)
-  const owner = agentName(item.ownerAgentId) || '负责人'
-  const thread: TaskEntry[] = [
-    ...messages.map((message) => ({ type: 'message' as const, id: message.id, time: message.createdAt, message })),
-    ...approvals.map((approval) => ({ type: 'approval' as const, id: approval.id, time: approval.requestedAt, approval })),
-    ...delivery.map((event) => ({ type: 'delivery' as const, id: event.id, time: event.occurredAt, event })),
-  ]
-  thread.sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+  const person = agent(item.ownerAgentId)
+  const owner = person?.name ?? '任务负责人'
+  const messages = state.messages.filter((message) => message.channelType === 'task' && message.channelId === taskId)
+  const latest = messages.findLast((message) => message.authorId === item.ownerAgentId && message.role !== 'you')
+  const liveMessageId = reply ? messages.findLast((message) => message.role === 'you')?.id : latest?.id
+  const history = expanded ? [
+    ...messages.filter((message) => message.id !== liveMessageId).map((message) => ({
+      message,
+      speaker: undefined,
+    })),
+    ...events.filter((event) => event.type !== 'chat').map((event) => {
+      const message: ChatMessage = {
+        id: event.id, channelType: 'task', channelId: taskId, authorId: event.actorId,
+        role: 'system', text: event.text, createdAt: event.occurredAt,
+      }
+      const speaker = event.recipientId
+        ? `${agentName(event.actorId)} → ${agentName(event.recipientId)}`
+        : agentName(event.actorId)
+      return { message, speaker }
+    }),
+  ].sort((a, b) => Date.parse(a.message.createdAt) - Date.parse(b.message.createdAt)) : []
+  const proof = latest?.text || item.latestUpdate || (item.status === 'todo' ? `等待 ${owner} 开始处理。` : `当前任务状态为${TASK_STATUS_LABEL[item.status]}。`)
 
   return (
     <div className="hhp-task">
-      <section className="hhp-card hhp-task-summary" aria-label="任务进度">
-        <div className="hhp-task-summary-head">
-          <div>
-            <h2>{project(item.projectId)?.name ?? '项目'}</h2>
-            <p className="hhp-muted">负责人 {owner}</p>
-          </div>
-          <button className="hhp-button is-quiet" type="button" onClick={() => setLayer({ type: 'related' })}>
-            <IconLink size={16} /> 关联信息
-          </button>
-        </div>
-        <div className="hhp-task-progress-label">
-          <span className={`hhp-task-status${blocked || item.status === 'review' ? ' is-warning' : item.status === 'done' ? ' is-done' : ''}`}>
-            {blocked ? '等待审批' : TASK_STATUS_LABEL[item.status]}
-          </span>
-          {pullRequests.length ? <PullRequestLinks pullRequests={pullRequests} onOpen={(pr) => setLayer({ type: 'diff', pr })} /> : null}
-        </div>
-        <div className="hhp-task-progress-run">
-          <progress className="hhp-task-progress" aria-label="任务完成进度" value={progress} max={100} />
-          <strong>{progress}%</strong>
-        </div>
+      <PortraitAssistantHeader title={owner}
+        avatar={<span className="hhp-task-avatar"><Avatar size="lg" agent={person ?? { id: item.ownerAgentId, name: owner }} /></span>}
+        summary={captureState ? <p className="hhp-assistant-status">{captureState}</p> : pending.length ? (
+          <button type="button" className="hhp-brief" onClick={() => {
+            const approvals = approvalsRef.current
+            approvals?.scrollIntoView({ block: 'start' })
+            approvals?.focus({ preventScroll: true })
+          }}>{pending.length} 条待审批{blocked ? ' · 任务阻塞' : ''}</button>
+        ) : <p className="hhp-brief">{project(item.projectId)?.name ?? '项目'} · {TASK_STATUS_LABEL[item.status]}</p>}
+        conversationId={conversationId} expanded={expanded} disabled={Boolean(captureState)} onToggle={() => setExpanded((open) => !open)} />
+
+      <section className="hhp-assistant-card" aria-label="任务最新回复">
+        {voicePreview}
+        <PortraitConversation id={conversationId} expanded={expanded} active={active} inert={Boolean(captureState)}
+          history={history.map(({ message, speaker }) => ({
+            id: message.id, content: <PortraitMessage message={message} hostName="Aha Host" speaker={speaker} />,
+          }))}>
+          <PortraitReply reply={reply} fallback={proof} />
+        </PortraitConversation>
       </section>
 
-      <details className="hhp-card hhp-task-workflow">
-        <summary>
-          <span>智能体工作流</span>
-          <IconChevronDown size={18} />
-        </summary>
-        {workflow.length ? (
-          <ol className="hhp-task-workflow-list">
-            {workflow.map((event) => (
-              <li key={event.id}>
-                <div className="hhp-task-workflow-meta">
-                  <strong>{agentName(event.actorId)}{event.recipientId ? ` → ${agentName(event.recipientId)}` : ''}</strong>
-                  <time dateTime={event.occurredAt}>{formatTime(event.occurredAt)}</time>
-                </div>
-                <p>{event.text}</p>
-              </li>
-            ))}
-          </ol>
-        ) : <p className="hhp-task-workflow-empty hhp-muted">暂无工作流记录。</p>}
-      </details>
-
-      <section className="hhp-task-thread" aria-label="任务对话">
-        <h2 className="hhp-section-title">任务对话</h2>
-        <div className="hhp-task-thread-list" role="log" aria-label="对话记录">
-          {!thread.length && !canReview ? <p className="hhp-empty">还没有对话。你可以向{owner}发送消息。</p> : null}
-          {thread.map((entry) => {
-            if (entry.type === 'message') return <PortraitMessage key={entry.id} message={entry.message} />
-            if (entry.type === 'approval') return <PortraitApproval key={entry.id} approval={entry.approval} onShowApproval={onShowApproval} />
-            return (
-              <PortraitMessage key={entry.id} message={{
-                id: entry.id,
-                channelType: 'task',
-                channelId: item.id,
-                authorId: entry.event.actorId,
-                role: 'system',
-                text: entry.event.text,
-                createdAt: entry.time,
-              }} />
-            )
-          })}
-          {canReview ? (
-            <article className="hhp-card hhp-task-delivery">
-              <h3>交付验收</h3>
-              <p>{item.latestUpdate || '交付已准备好，请核对产物。'}</p>
-              <div className="hhp-task-delivery-actions">
-                <button className="hhp-button" type="button" onClick={() => dispatch({ type: 'accept-delivery', taskId: item.id, allow: false })}>退回交付</button>
-                <button className="hhp-button is-primary" type="button" onClick={() => dispatch({ type: 'accept-delivery', taskId: item.id, allow: true })}>通过验收</button>
-              </div>
-            </article>
-          ) : null}
-          <div ref={lastItem} className="hhp-task-scroll-anchor" />
+      <section className="hhp-task-approvals" aria-label="待审批任务" ref={approvalsRef} tabIndex={-1} inert={Boolean(captureState)}>
+        <div className="hhp-section-heading">
+          <h2>待审批任务</h2>
+          <span className="hhp-muted">{pending.length} 项待审批</span>
         </div>
-      </section>
-
-      <div className="hhp-task-composer">
-        <PortraitComposer
-          value={draft}
-          onChange={onDraftChange}
-          onSend={(value) => {
-            if (!value.trim()) return
-            sendText('task', item.id, value, item.projectId)
-            onDraftChange('')
-          }}
-          onVoice={onVoice}
-          label={`发送给${owner}`}
-        />
-      </div>
-
-      {layer ? (
-        <PortraitDialog title={layer.type === 'related' ? '关联信息' : `PR #${layer.pr.number} · ${item.name}`} onClose={() => setLayer(null)}>
-          {layer.type === 'related' ? (
-            <div className="hhp-task-related">
-              <dl>
-                <div><dt>任务</dt><dd>{item.name}</dd></div>
-                <div><dt>负责人</dt><dd>{owner}</dd></div>
-                <div><dt>目标</dt><dd>{item.goal}</dd></div>
-                {item.repositoryId ? <div><dt>仓库</dt><dd>{item.repositoryId}</dd></div> : null}
-              </dl>
-              {pullRequests.length ? <PullRequestLinks pullRequests={pullRequests} onOpen={(pr) => setLayer({ type: 'diff', pr })} /> : null}
+        {pending.map((approval) => <PortraitApproval key={approval.id} approval={approval} onShowApproval={onShowApproval} inTask />)}
+        {canReview ? (
+          <article className="hhp-card hhp-task-delivery">
+            <h3>交付待验收</h3>
+            <p>交付说明和验证记录已就绪。</p>
+            <div className="hhp-task-delivery-actions">
+              <button className="hhp-button" type="button" onClick={() => dispatch({ type: 'accept-delivery', taskId: item.id, allow: false })}>退回</button>
+              <button className="hhp-button is-primary" type="button" onClick={() => dispatch({ type: 'accept-delivery', taskId: item.id, allow: true })}>通过验收</button>
             </div>
-          ) : <TaskDiff key={`${layer.pr.repositoryId}#${layer.pr.number}`} pr={layer.pr} />}
-        </PortraitDialog>
-      ) : null}
+          </article>
+        ) : !pending.length && <p className="hhp-muted">暂无待审批事项。</p>}
+      </section>
+
+      <HandheldTaskRelated task={item} pullRequests={pullRequests} onOpenPr={setSelectedPr}
+        onDiscuss={() => onDiscuss(item)} inert={Boolean(captureState)} />
+
+      {selectedPr && <PortraitDialog title={`PR #${selectedPr.number} · ${item.name}`} onClose={() => setSelectedPr(null)}>
+        <TaskDiff key={`${selectedPr.repositoryId}#${selectedPr.number}`} pr={selectedPr} />
+        <div className="hhp-dialog-actions">
+          <button type="button" className="hhp-button" onClick={() => setSelectedPr(null)}>关闭</button>
+        </div>
+      </PortraitDialog>}
     </div>
   )
 }

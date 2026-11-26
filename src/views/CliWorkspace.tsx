@@ -7,9 +7,9 @@ export function CliWorkspace({ projectId }: { projectId: string }) {
   const item = project(projectId)
   if (!item) return <div className="aha-empty">找不到这个项目。</div>
   return (
-    <section className="aha-page aha-cli">
+    <section className="aha-page aha-cli" aria-label="CLI 工作区">
       <header className="aha-view-head">
-        <ViewTitle kind="terminal" kicker="CLI 工作区" title={item.name} />
+        <ViewTitle kind="terminal" kicker={item.name} title="CLI 工作区" />
       </header>
       <dl className="aha-meta aha-meta--wide">
         <div>
@@ -24,7 +24,7 @@ export function CliWorkspace({ projectId }: { projectId: string }) {
         </div>
         {item.repository ? (
           <div>
-            <dt>仓库地址</dt>
+            <dt>仓库来源</dt>
             <dd>
               <code>{item.repository}</code>
             </dd>
@@ -32,10 +32,9 @@ export function CliWorkspace({ projectId }: { projectId: string }) {
         ) : null}
       </dl>
       <div className="aha-terminal" aria-label="终端预览">
-        <p className="aha-terminal-muted"># 终端预览</p>
+        <p className="aha-terminal-muted">终端预览 · 模拟工作区</p>
         <p>$ pwd</p>
-        <p>{item.path.replace(/^~/, '/Users/leonardo')}</p>
-        <p className="aha-terminal-muted"># 正式对接后，这里会回显真实工作目录与命令结果。</p>
+        <p>{item.path}</p>
       </div>
     </section>
   )

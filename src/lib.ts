@@ -4,6 +4,7 @@ import type {
   Approval,
   AttentionKind,
   AvatarTone,
+  Discussion,
   Project,
   ProjectSource,
   Proposal,
@@ -15,6 +16,10 @@ import type {
 import { TASK_STATUS_ORDER } from './types'
 
 const SHANGHAI = 'Asia/Shanghai'
+
+export function findProjectDiscussion(discussions: readonly Discussion[], projectId: string) {
+  return discussions.find((item) => item.projectId === projectId && !item.taskId && !item.previousRecordId)
+}
 
 export function nowIso() {
   return new Date().toLocaleString('sv-SE', { timeZone: SHANGHAI }).replace(' ', 'T') + '+08:00'
