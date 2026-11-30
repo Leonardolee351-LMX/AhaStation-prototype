@@ -78,7 +78,7 @@
 }
 
 .aha-sidebar-project-link,
-.aha-sidebar-project-toggle,
+.aha-sidebar-project-board,
 .aha-sidebar-items button {
   display: flex;
   align-items: center;
@@ -104,22 +104,19 @@
   color: var(--aha-color-primary-hover);
 }
 
-.aha-sidebar-project-toggle {
+.aha-sidebar-project-board {
   justify-content: center;
-  flex: 0 0 2rem;
-}
-
-.aha-sidebar-project-toggle[aria-expanded='true'] svg {
-  transform: rotate(90deg);
+  flex: 0 0 var(--aha-space-32);
 }
 
 .aha-sidebar-project-link:hover,
-.aha-sidebar-project-toggle:hover,
+.aha-sidebar-project-board:hover,
 .aha-sidebar-items button:hover {
   background: var(--aha-neutral-100);
 }
 
 .aha-sidebar-project-link[aria-current],
+.aha-sidebar-project-board[aria-current],
 .aha-sidebar-items button[aria-current] {
   background: var(--aha-color-primary-soft);
   color: var(--aha-color-primary-hover);
@@ -156,8 +153,9 @@
 .aha-sidebar-task-status.is-review,
 .aha-sidebar-task-status.is-done { background: var(--aha-color-success); }
 
-.aha-sidebar-items .aha-sidebar-discussion {
-  color: var(--aha-color-primary-hover);
+.aha-sidebar-items .aha-sidebar-more {
+  color: var(--aha-text-caption);
+  font-size: var(--aha-caption-size);
 }
 
 .aha-sidebar-empty {

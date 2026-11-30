@@ -97,6 +97,14 @@ export function IconLayout(props: IconProps) {
   )
 }
 
+export function IconKanban(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M5 5h4v14H5zM11 5h4v9h-4zM17 5h4v11h-4z" />
+    </Icon>
+  )
+}
+
 export function IconExpand(props: IconProps) {
   return (
     <Icon {...props}>
