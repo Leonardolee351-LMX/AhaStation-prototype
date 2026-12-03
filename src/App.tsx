@@ -112,7 +112,7 @@ function ActiveView() {
   if (!activeTab) {
     return (
       <section className="aha-page aha-desktop-empty">
-        <p className="aha-empty">从左侧打开项目室或其他页面。</p>
+        <p className="aha-empty">从左侧打开项目讨论或任务。</p>
       </section>
     )
   }

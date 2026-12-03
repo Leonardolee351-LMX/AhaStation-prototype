@@ -9,15 +9,14 @@ const TASK_PREVIEW_LIMIT = 3
 const TASK_STATUS_PRIORITY: Record<TaskStatus, number> = { review: 0, doing: 1, todo: 2, done: 3 }
 
 export function LeftRail() {
-  const { state, activeTab, dispatch, openRoom, openBoard, openTask, openOrStartProjectDiscussion, pendingOf } = useWorkspace()
+  const { state, activeTab, dispatch, openBoard, openTask, openOrStartProjectDiscussion, pendingOf } = useWorkspace()
 
   return (
     <aside className="aha-left aha-project-sidebar" aria-label="项目室">
       <header className="aha-project-sidebar-head">
-        <Button className="aha-project-sidebar-room" variant={activeTab?.kind === 'room' ? 'secondary' : 'ghost'}
-          aria-current={activeTab?.kind === 'room' ? 'page' : undefined} onClick={openRoom}>
+        <h2 className="aha-project-sidebar-title">
           <SurfaceLogo kind="room" size={18} /> 项目室
-        </Button>
+        </h2>
         <Button variant="ghost" icon aria-label="新建项目" title="新建项目"
           onClick={() => dispatch({ type: 'set-dialog', dialog: { type: 'new-project' } })}>
           <IconPlus size={17} />

@@ -45,11 +45,16 @@
   border-bottom: 1px solid var(--aha-line-soft);
 }
 
-.aha-project-sidebar .aha-project-sidebar-room {
+.aha-project-sidebar-title {
+  display: flex;
+  align-items: center;
+  gap: var(--aha-space-8);
   flex: 1;
-  justify-content: flex-start;
   min-width: 0;
+  margin: 0;
   padding-inline: var(--aha-space-8);
+  color: var(--aha-text-title);
+  font: 650 var(--aha-label-size)/var(--aha-label-leading) var(--aha-label-family);
 }
 
 .aha-project-sidebar-nav {
